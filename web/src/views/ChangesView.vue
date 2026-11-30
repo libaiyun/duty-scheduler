@@ -1,3 +1,143 @@
+<script setup lang="ts">
+import dayjs from 'dayjs'
+import { ElMessage } from 'element-plus'
+import { computed, onMounted, ref } from 'vue'
+
+import { api } from '@/api/endpoints'
+import type { RosterItem, SubstituteOut, SwapOut } from '@/api/types'
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const swaps = ref<SwapOut[]>([])
+const substitutes = ref<SubstituteOut[]>([])
+const myShifts = ref<RosterItem[]>([])
+const form = ref<{ substitute_id: number | null; duty_shift_id: number | null }>({ substitute_id: null, duty_shift_id: null })
+const tab = ref('pending')
+
+const myId = computed(() => auth.user?.id ?? 0)
+
+const pendingSwaps = computed(() => swaps.value.filter((s) => s.status === 'pending' && s.target_id === myId.value))
+const otherSwaps = computed(() => swaps.value.filter((s) => s.target_id !== myId.value))
+const pendingSubs = computed(() => substitutes.value.filter((s) => s.status === 'pending' && s.substitute_id === myId.value))
+const otherSubs = computed(() => substitutes.value.filter((s) => s.substitute_id !== myId.value))
+
+async function load(): Promise<void> {
+  swaps.value = await api.swaps()
+  substitutes.value = await api.substitutes()
+  const from = dayjs().format('YYYY-MM-DD')
+  const to = dayjs().add(60, 'day').format('YYYY-MM-DD')
+  myShifts.value = (await api.roster(from, to)).filter((r) => r.actual_person_id === myId.value)
+}
+
+async function confirmSwap(id: number): Promise<void> {
+  await api.confirmSwap(id)
+  ElMessage.success('换班已生效')
+  await load()
+}
+
+async function rejectSwap(id: number): Promise<void> {
+  await api.rejectSwap(id)
+  ElMessage.success('已拒绝')
+  await load()
+}
+
+async function cancelSwap(id: number): Promise<void> {
+  await api.cancelSwap(id)
+  ElMessage.success('已取消')
+  await load()
+}
+
+async function directorReject(id: number): Promise<void> {
+  await api.directorRejectSwap(id)
+  ElMessage.success('已驳回')
+  await load()
+}
+
+async function confirmSub(id: number): Promise<void> {
+  await api.confirmSubstitute(id)
+  ElMessage.success('代班已生效')
+  await load()
+}
+
+async function rejectSub(id: number): Promise<void> {
+  await api.rejectSubstitute(id)
+  ElMessage.success('已拒绝')
+  await load()
+}
+
+async function createSub(): Promise<void> {
+  if (!form.value.substitute_id || !form.value.duty_shift_id) {
+    ElMessage.warning('请选择代班人与班次')
+    return
+  }
+  await api.createSubstitute(form.value.substitute_id, form.value.duty_shift_id)
+  ElMessage.success('代班申请已发送')
+  form.value = { substitute_id: null, duty_shift_id: null }
+  await load()
+}
+
+onMounted(load)
+</script>
+
 <template>
-  <div />
+  <div class="page">
+    <el-tabs v-model="tab">
+      <el-tab-pane label="待我确认" name="pending">
+        <el-card v-if="pendingSwaps.length" header="换班待确认">
+          <div v-for="s in pendingSwaps" :key="s.id" class="row">
+            <span>换班 #{{ s.id }}（发起人 #{{ s.initiator_id }}）</span>
+            <div>
+              <el-button size="small" type="primary" @click="confirmSwap(s.id)">确认</el-button>
+              <el-button size="small" @click="rejectSwap(s.id)">拒绝</el-button>
+            </div>
+          </div>
+        </el-card>
+        <el-card v-if="pendingSubs.length" header="代班待确认" style="margin-top: 12px">
+          <div v-for="s in pendingSubs" :key="s.id" class="row">
+            <span>代班 #{{ s.id }}（班次 #{{ s.duty_shift_id }}）</span>
+            <div>
+              <el-button size="small" type="primary" @click="confirmSub(s.id)">确认</el-button>
+              <el-button size="small" @click="rejectSub(s.id)">拒绝</el-button>
+            </div>
+          </div>
+        </el-card>
+        <el-empty v-if="!pendingSwaps.length && !pendingSubs.length" description="暂无待确认事项" />
+      </el-tab-pane>
+
+      <el-tab-pane label="我的申请" name="mine">
+        <el-card header="我发起的换班">
+          <div v-for="s in otherSwaps" :key="s.id" class="row">
+            <span>换班 #{{ s.id }} · {{ s.status }}</span>
+            <div>
+              <el-button v-if="s.status === 'pending' || s.initiator_id === myId" size="small" @click="cancelSwap(s.id)">取消</el-button>
+              <el-button v-if="auth.isDirector && s.status === 'pending'" size="small" type="danger" @click="directorReject(s.id)">驳回</el-button>
+            </div>
+          </div>
+          <el-empty v-if="!otherSwaps.length" description="暂无换班申请" />
+        </el-card>
+        <el-card header="发起代班" style="margin-top: 12px">
+          <el-form inline>
+            <el-form-item label="我的班次">
+              <el-select v-model="form.duty_shift_id" placeholder="选择班次" style="width: 220px">
+                <el-option v-for="s in myShifts" :key="s.id" :value="s.id"
+                           :label="`${s.duty_date} ${s.shift_name}`" />
+              </el-select>
+            </el-form-item>
+            <el-form-item label="代班人ID">
+              <el-input-number v-model="form.substitute_id" :min="1" controls-position="right" />
+            </el-form-item>
+            <el-form-item>
+              <el-button type="primary" @click="createSub">提交</el-button>
+            </el-form-item>
+          </el-form>
+          <div class="hint">可从「值班日志 / 排班日历」确认同事工号后填写人员 ID。</div>
+        </el-card>
+      </el-tab-pane>
+    </el-tabs>
+  </div>
 </template>
+
+<style scoped>
+.row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px dashed #ebeef5; }
+.hint { color: #909399; font-size: 12px; }
+</style>
