@@ -1,0 +1,125 @@
+from datetime import date
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.models import (
+    Coverage, DutyShift, LeaveRequest, LeaveRequestItem, Message, Person,
+)
+from app.models.enums import CoverageStatus, DutyStatus, LeaveStatus
+
+ACTIVE_LEAVE = (LeaveStatus.pending, LeaveStatus.awaiting_coverage, LeaveStatus.approved)
+
+
+async def _blocked_shift_ids(db: AsyncSession, person_id: int) -> set[int]:
+    stmt = (
+        select(LeaveRequestItem.duty_shift_id)
+        .join(LeaveRequest, LeaveRequest.id == LeaveRequestItem.leave_request_id)
+        .where(LeaveRequest.person_id == person_id, LeaveRequest.status.in_(ACTIVE_LEAVE))
+    )
+    return set((await db.execute(stmt)).scalars().all())
+
+
+def _skip_reason(ds: DutyShift, blocked: set[int]) -> str | None:
+    if ds.duty_date < date.today():
+        return "已开始或已结束"
+    if ds.status != DutyStatus.scheduled:
+        return "已有生效中变更或请假"
+    if ds.leave_request_id or ds.id in blocked:
+        return "已存在请假"
+    if ds.swap_request_id or ds.substitute_request_id:
+        return "已有生效中变更"
+    return None
+
+
+async def leave_options(db: AsyncSession, person: Person, date_from: date, date_to: date):
+    blocked = await _blocked_shift_ids(db, person.id)
+    rows = (await db.execute(
+        select(DutyShift).where(
+            DutyShift.original_person_id == person.id,
+            DutyShift.duty_date.between(date_from, date_to),
+        ).order_by(DutyShift.duty_date, DutyShift.start_time)
+    )).scalars().all()
+    available, skipped = [], []
+    for ds in rows:
+        reason = _skip_reason(ds, blocked)
+        item = {"duty_shift_id": ds.id, "duty_date": ds.duty_date, "shift_name": ds.shift_name,
+                "start_time": ds.start_time.strftime("%H:%M"), "end_time": ds.end_time.strftime("%H:%M")}
+        if reason:
+            skipped.append({**item, "reason": reason})
+        else:
+            available.append({**item, "reason": None})
+    return available, skipped
+
+
+async def create_leave(db: AsyncSession, person: Person, leave_type: str, reason: str,
+                       shift_ids: list[int] | None, date_from: date | None, date_to: date | None) -> LeaveRequest:
+    blocked = await _blocked_shift_ids(db, person.id)
+
+    if shift_ids is None:
+        if date_from is None or date_to is None:
+            raise AppError("range_required", "请提供班次或日期范围", 400)
+        if date_to < date_from:
+            raise AppError("bad_range", "结束日期不能早于开始日期", 400)
+        if (date_to - date_from).days > 30:
+            raise AppError("range_too_long", "请假范围不能超过 30 天", 400)
+        available, _ = await leave_options(db, person, date_from, date_to)
+        shift_ids = [o["duty_shift_id"] for o in available]
+        if not shift_ids:
+            raise AppError("no_available_shift", "范围内无可用班次", 400)
+
+    if not shift_ids:
+        raise AppError("no_shift", "请选择班次", 400)
+
+    shifts = (await db.execute(
+        select(DutyShift).where(DutyShift.id.in_(shift_ids))
+    )).scalars().all()
+    if len(shifts) != len(set(shift_ids)):
+        raise AppError("invalid_shift", "存在无效班次", 400)
+    for ds in shifts:
+        if ds.original_person_id != person.id:
+            raise AppError("not_yours", "只能对本人班次请假", 403)
+        reason_msg = _skip_reason(ds, blocked)
+        if reason_msg:
+            raise AppError("shift_unavailable", f"班次不可请假：{reason_msg}", 409)
+
+    dates = [ds.duty_date for ds in shifts]
+    leave = LeaveRequest(
+        room_id=person.room_id, person_id=person.id, leave_type=leave_type, reason=reason,
+        date_from=min(dates), date_to=max(dates), status=LeaveStatus.pending,
+    )
+    db.add(leave)
+    await db.flush()
+    for ds in shifts:
+        db.add(LeaveRequestItem(leave_request_id=leave.id, duty_shift_id=ds.id))
+    await db.flush()
+    return leave
+
+
+async def rollback_unstarted(db: AsyncSession, leave: LeaveRequest) -> None:
+    """撤回/作废：仅回退未开始班次——撤销顶班任务、排班行恢复 scheduled。"""
+    items = (await db.execute(
+        select(LeaveRequestItem).where(LeaveRequestItem.leave_request_id == leave.id)
+    )).scalars().all()
+    for item in items:
+        ds = await db.get(DutyShift, item.duty_shift_id)
+        if ds is None or ds.duty_date < date.today():
+            continue
+        coverages = (await db.execute(
+            select(Coverage).where(Coverage.duty_shift_id == ds.id)
+        )).scalars().all()
+        for c in coverages:
+            if c.status in (CoverageStatus.pending, CoverageStatus.effective):
+                c.status = CoverageStatus.revoked
+        ds.actual_person_id = ds.original_person_id
+        ds.status = DutyStatus.scheduled
+        ds.leave_request_id = None
+        ds.coverage_id = None
+    await db.flush()
+
+
+async def notify(db: AsyncSession, person_id: int, type_: str, title: str, content: str,
+                 ref_type: str | None = None, ref_id: int | None = None) -> None:
+    db.add(Message(person_id=person_id, type=type_, title=title, content=content,
+                   ref_type=ref_type, ref_id=ref_id))
