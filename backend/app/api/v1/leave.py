@@ -10,6 +10,7 @@ from app.db.session import get_session
 from app.models import LeaveRequest, LeaveRequestItem, Person
 from app.models.enums import LeaveStatus, Role
 from app.schemas.leave import LeaveCreateIn, LeaveItemOut, LeaveOptionOut, LeaveOut
+from app.services.audit import write_audit
 from app.services.leave import create_leave, leave_options, rollback_unstarted
 
 router = APIRouter(prefix="/leaves", tags=["leaves"])
@@ -93,6 +94,7 @@ async def reject(leave_id: int, db: AsyncSession = Depends(get_session), actor: 
         raise AppError("bad_state", "仅待审批单可驳回", 409)
     lv.status = LeaveStatus.rejected
     lv.approved_by = actor.id
+    write_audit(db, actor.id, "leave.reject", lv.room_id, "leave", lv.id)
     from app.services.leave import notify
     await notify(db, lv.person_id, "leave_rejected", "请假被驳回", f"你的请假单 #{lv.id} 已被驳回", "leave", lv.id)
     await db.commit()
@@ -111,6 +113,7 @@ async def void(leave_id: int, db: AsyncSession = Depends(get_session), actor: Pe
         raise AppError("bad_state", "仅顶班待确认/已生效可作废", 409)
     await rollback_unstarted(db, lv)
     lv.status = LeaveStatus.voided
+    write_audit(db, actor.id, "leave.void", lv.room_id, "leave", lv.id)
     await db.commit()
     await db.refresh(lv)
     return await _to_out(db, lv)

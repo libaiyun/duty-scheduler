@@ -35,3 +35,9 @@ app.include_router(swap_router.router, prefix="/api/v1")
 app.include_router(substitute_router.router, prefix="/api/v1")
 app.include_router(duty_logs_router.router, prefix="/api/v1")
 app.include_router(attendance_router.router, prefix="/api/v1")
+
+from app.api.v1 import audit as audit_router  # noqa: E402
+from app.api.v1 import messages as messages_router  # noqa: E402
+
+app.include_router(messages_router.router, prefix="/api/v1")
+app.include_router(audit_router.router, prefix="/api/v1")
