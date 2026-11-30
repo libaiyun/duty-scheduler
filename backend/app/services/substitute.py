@@ -1,0 +1,71 @@
+from datetime import date
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.models import DutyShift, Person, SubstituteRequest
+from app.models.enums import DutyMark, DutyStatus, Role, SubstituteStatus
+from app.services.coverage import has_time_conflict
+from app.services.leave import notify
+
+
+async def create_substitute(db: AsyncSession, requester: Person, substitute_id: int, duty_shift_id: int) -> SubstituteRequest:
+    ds = await db.get(DutyShift, duty_shift_id)
+    if not ds or ds.original_person_id != requester.id:
+        raise AppError("not_yours", "只能对自己的班次发起代班", 403)
+    if ds.duty_date < date.today() or ds.status != DutyStatus.scheduled or ds.leave_request_id \
+            or ds.swap_request_id or ds.substitute_request_id:
+        raise AppError("shift_unavailable", "班次不可代班", 409)
+    sub = await db.get(Person, substitute_id)
+    if not sub or sub.room_id != requester.room_id or sub.status.value != "active":
+        raise AppError("invalid_substitute", "代班人无效", 400)
+    if await has_time_conflict(db, substitute_id, ds):
+        raise AppError("time_conflict", "代班人该时段已有值班/顶班/请假", 409)
+    req = SubstituteRequest(room_id=requester.room_id, requester_id=requester.id,
+                            substitute_id=substitute_id, duty_shift_id=duty_shift_id)
+    db.add(req)
+    await db.flush()
+    await notify(db, substitute_id, "substitute_pending", "代班待确认", f"{requester.name} 请你代班", "substitute", req.id)
+    await db.flush()
+    return req
+
+
+async def confirm(db: AsyncSession, req: SubstituteRequest, actor: Person) -> None:
+    if actor.id != req.substitute_id:
+        raise AppError("forbidden", "仅代班人可确认", 403)
+    if req.status != SubstituteStatus.pending:
+        raise AppError("bad_state", "该代班不可确认", 409)
+    ds = await db.get(DutyShift, req.duty_shift_id)
+    ds.actual_person_id = req.substitute_id
+    ds.mark = DutyMark.substitute
+    ds.substitute_request_id = req.id
+    req.status = SubstituteStatus.effective
+    directors = (await db.execute(
+        select(Person.id).where(Person.room_id == req.room_id, Person.role == Role.director)
+    )).scalars().all()
+    for did in directors:
+        await notify(db, did, "substitute_effective", "代班知会", f"班次 #{ds.id} 由 {actor.name} 代班", "substitute", req.id)
+    await db.flush()
+
+
+async def reject(db: AsyncSession, req: SubstituteRequest, actor: Person) -> None:
+    if actor.id != req.substitute_id or req.status != SubstituteStatus.pending:
+        raise AppError("bad_state", "不可拒绝", 409)
+    req.status = SubstituteStatus.rejected
+    await notify(db, req.requester_id, "substitute_rejected", "代班被拒绝", f"代班 #{req.id} 被拒绝", "substitute", req.id)
+    await db.flush()
+
+
+async def cancel(db: AsyncSession, req: SubstituteRequest, actor: Person) -> None:
+    if actor.id not in (req.requester_id, req.substitute_id) and actor.role != Role.director:
+        raise AppError("forbidden", "无权取消", 403)
+    if req.status == SubstituteStatus.effective:
+        ds = await db.get(DutyShift, req.duty_shift_id)
+        ds.actual_person_id = ds.original_person_id
+        ds.mark = DutyMark.none
+        ds.substitute_request_id = None
+    elif req.status != SubstituteStatus.pending:
+        raise AppError("bad_state", "当前状态不可取消", 409)
+    req.status = SubstituteStatus.cancelled
+    await db.flush()
