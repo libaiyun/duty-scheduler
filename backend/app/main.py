@@ -8,3 +8,8 @@ app = FastAPI(title="值班管理系统 API", version="0.1.0")
 @app.get("/api/v1/health")
 async def health() -> dict:
     return {"status": "ok", "service": settings.anyservice_service_name}
+
+
+from app.api.v1 import auth as auth_router  # noqa: E402
+
+app.include_router(auth_router.router, prefix="/api/v1")
