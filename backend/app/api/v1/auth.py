@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.deps import get_current_person
 from app.core.errors import AppError
 from app.core.security import (
     create_access_token, create_refresh_token, decode_token, hash_password,
@@ -42,3 +43,16 @@ async def refresh(body: RefreshIn, db: AsyncSession = Depends(get_session)) -> T
         access_token=create_access_token(person.id, person.role.value, person.room_id),
         refresh_token=create_refresh_token(person.id),
     )
+
+
+@router.post("/change-password")
+async def change_password(
+    body: ChangePasswordIn,
+    person: Person = Depends(get_current_person),
+    db: AsyncSession = Depends(get_session),
+) -> dict:
+    if not person.password_hash or not verify_password(body.old_password, person.password_hash):
+        raise AppError("invalid_credentials", "原密码错误", 400)
+    person.password_hash = hash_password(body.new_password)
+    await db.flush()
+    return {"status": "ok"}
