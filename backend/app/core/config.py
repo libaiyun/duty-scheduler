@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     wx_appid: str = ""
     wx_appsecret: str = ""
     anyservice_service_name: str = "duty-scheduler"
+    scheduler_enabled: bool = True
 
 
 settings = Settings()

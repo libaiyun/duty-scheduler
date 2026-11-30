@@ -1,8 +1,21 @@
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.core.config import settings
+from app.jobs.scheduler import shutdown_scheduler, start_scheduler
 
-app = FastAPI(title="值班管理系统 API", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if settings.scheduler_enabled:
+        start_scheduler()
+    yield
+    if settings.scheduler_enabled:
+        shutdown_scheduler()
+
+
+app = FastAPI(title="值班管理系统 API", version="0.1.0", lifespan=lifespan)
 
 
 @app.get("/api/v1/health")
@@ -41,3 +54,7 @@ from app.api.v1 import messages as messages_router  # noqa: E402
 
 app.include_router(messages_router.router, prefix="/api/v1")
 app.include_router(audit_router.router, prefix="/api/v1")
+
+from app.api.v1 import dashboard as dashboard_router  # noqa: E402
+
+app.include_router(dashboard_router.router, prefix="/api/v1")
