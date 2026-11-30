@@ -18,6 +18,7 @@ from app.api.v1 import templates as templates_router  # noqa: E402
 from app.api.v1 import roster as roster_router  # noqa: E402
 from app.api.v1 import leave as leave_router  # noqa: E402
 from app.api.v1 import coverage as coverage_router  # noqa: E402
+from app.api.v1 import swap as swap_router  # noqa: E402
 
 app.include_router(auth_router.router, prefix="/api/v1")
 app.include_router(org_router.router, prefix="/api/v1")
@@ -27,3 +28,4 @@ app.include_router(templates_router.router, prefix="/api/v1")
 app.include_router(roster_router.router, prefix="/api/v1")
 app.include_router(leave_router.router, prefix="/api/v1")
 app.include_router(coverage_router.router, prefix="/api/v1")
+app.include_router(swap_router.router, prefix="/api/v1")

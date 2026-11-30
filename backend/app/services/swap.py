@@ -1,0 +1,107 @@
+from datetime import date
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import AppError
+from app.models import DutyShift, Person, SwapItem, SwapRequest
+from app.models.enums import DutyMark, DutyStatus, Role, SwapStatus
+from app.services.leave import notify
+
+
+async def _valid_shift(db: AsyncSession, shift_id: int, owner_id: int) -> DutyShift:
+    ds = await db.get(DutyShift, shift_id)
+    if not ds:
+        raise AppError("invalid_shift", "班次不存在", 400)
+    if ds.original_person_id != owner_id:
+        raise AppError("not_yours", "班次不属于该人员", 403)
+    if ds.duty_date < date.today() or ds.status != DutyStatus.scheduled or ds.leave_request_id \
+            or ds.swap_request_id or ds.substitute_request_id:
+        raise AppError("shift_unavailable", "班次不可换班", 409)
+    return ds
+
+
+async def create_swap(db: AsyncSession, initiator: Person, target_id: int, pairs) -> SwapRequest:
+    if not pairs or len({p.initiator_shift_id for p in pairs}) != len(pairs):
+        raise AppError("bad_pairs", "换班班次数量需一致且不可重复", 400)
+    initiator_ids = {p.initiator_shift_id for p in pairs}
+    target_ids = {p.target_shift_id for p in pairs}
+    if initiator_ids & target_ids:
+        raise AppError("overlap", "双方班次不得重叠", 400)
+    for p in pairs:
+        await _valid_shift(db, p.initiator_shift_id, initiator.id)
+        await _valid_shift(db, p.target_shift_id, target_id)
+    sw = SwapRequest(room_id=initiator.room_id, initiator_id=initiator.id, target_id=target_id)
+    db.add(sw)
+    await db.flush()
+    for p in pairs:
+        db.add(SwapItem(swap_request_id=sw.id, initiator_shift_id=p.initiator_shift_id,
+                        target_shift_id=p.target_shift_id))
+    await notify(db, target_id, "swap_pending", "换班待确认", f"{initiator.name} 向你发起换班", "swap", sw.id)
+    await db.flush()
+    return sw
+
+
+async def confirm(db: AsyncSession, sw: SwapRequest, actor: Person) -> None:
+    if actor.id != sw.target_id:
+        raise AppError("forbidden", "仅对方可确认", 403)
+    if sw.status != SwapStatus.pending:
+        raise AppError("bad_state", "该换班不可确认", 409)
+    items = (await db.execute(select(SwapItem).where(SwapItem.swap_request_id == sw.id))).scalars().all()
+    for it in items:
+        a = await db.get(DutyShift, it.initiator_shift_id)
+        b = await db.get(DutyShift, it.target_shift_id)
+        a.actual_person_id, b.actual_person_id = sw.target_id, sw.initiator_id
+        a.mark = b.mark = DutyMark.swap
+        a.swap_request_id = b.swap_request_id = sw.id
+        a.status = b.status = DutyStatus.scheduled
+    sw.status = SwapStatus.effective
+    directors = (await db.execute(
+        select(Person.id).where(Person.room_id == sw.room_id, Person.role == Role.director)
+    )).scalars().all()
+    for did in directors:
+        await notify(db, did, "swap_effective", "换班已生效", f"换班 #{sw.id} 已生效", "swap", sw.id)
+    await db.flush()
+
+
+async def _revert(db: AsyncSession, sw: SwapRequest) -> None:
+    items = (await db.execute(select(SwapItem).where(SwapItem.swap_request_id == sw.id))).scalars().all()
+    for it in items:
+        a = await db.get(DutyShift, it.initiator_shift_id)
+        b = await db.get(DutyShift, it.target_shift_id)
+        a.actual_person_id, b.actual_person_id = sw.initiator_id, sw.target_id
+        a.mark = b.mark = DutyMark.none
+        a.swap_request_id = b.swap_request_id = None
+    await db.flush()
+
+
+async def reject(db: AsyncSession, sw: SwapRequest, actor: Person) -> None:
+    if actor.id != sw.target_id or sw.status != SwapStatus.pending:
+        raise AppError("bad_state", "不可拒绝", 409)
+    sw.status = SwapStatus.rejected
+    await notify(db, sw.initiator_id, "swap_rejected", "换班被拒绝", f"换班 #{sw.id} 被拒绝", "swap", sw.id)
+    await db.flush()
+
+
+async def director_reject(db: AsyncSession, sw: SwapRequest, actor: Person) -> None:
+    if actor.room_id != sw.room_id:
+        raise AppError("forbidden", "无权操作其他机房", 403)
+    if sw.status == SwapStatus.effective:
+        await _revert(db, sw)
+    elif sw.status != SwapStatus.pending:
+        raise AppError("bad_state", "当前状态不可驳回", 409)
+    sw.status = SwapStatus.director_rejected
+    for pid in (sw.initiator_id, sw.target_id):
+        await notify(db, pid, "swap_director_rejected", "换班被主任驳回", f"换班 #{sw.id} 已被驳回", "swap", sw.id)
+    await db.flush()
+
+
+async def cancel(db: AsyncSession, sw: SwapRequest, actor: Person) -> None:
+    if actor.id not in (sw.initiator_id, sw.target_id) and actor.role != Role.director:
+        raise AppError("forbidden", "无权取消", 403)
+    if sw.status == SwapStatus.effective:
+        await _revert(db, sw)
+    elif sw.status != SwapStatus.pending:
+        raise AppError("bad_state", "当前状态不可取消", 409)
+    sw.status = SwapStatus.cancelled
+    await db.flush()
