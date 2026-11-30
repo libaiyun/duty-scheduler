@@ -1,3 +1,89 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+
+import { useAuthStore } from '@/stores/auth'
+
+const auth = useAuthStore()
+const router = useRouter()
+const route = useRoute()
+const collapsed = ref(false)
+
+const roleLabel: Record<string, string> = {
+  operator: '值机员', maintenance: '检修班', director: '机房主任', admin: '管理员',
+}
+
+interface MenuItem { path: string; label: string; roles?: string[] }
+
+const menus = computed<MenuItem[]>(() => {
+  const base: MenuItem[] = [
+    { path: '/dashboard', label: '首页' },
+    { path: '/roster', label: '排班日历' },
+    { path: '/leaves', label: '我的请假' },
+    { path: '/changes', label: '变更中心' },
+    { path: '/logs', label: '值班日志' },
+    { path: '/attendance', label: '考勤统计' },
+    { path: '/messages', label: '消息中心' },
+  ]
+  if (auth.isDirector) base.push({ path: '/approval', label: '审批与顶班' })
+  if (auth.isDirector || auth.isAdmin) {
+    base.push({ path: '/admin/persons', label: '人员管理' })
+    base.push({ path: '/admin/audit', label: '操作日志' })
+  }
+  if (auth.isDirector) {
+    base.push({ path: '/admin/shifts', label: '班次配置' })
+    base.push({ path: '/admin/templates', label: '排班模板' })
+  }
+  if (auth.isAdmin) base.push({ path: '/admin/system', label: '系统管理' })
+  if (auth.canManage) base.push({ path: '/admin/wizard', label: '初始化向导' })
+  base.push({ path: '/profile', label: '个人中心' })
+  return base
+})
+
+function logout(): void {
+  auth.logout()
+  router.replace('/login')
+}
+</script>
+
 <template>
-  <div />
+  <el-container class="layout">
+    <el-aside v-if="!collapsed" class="aside" width="200px">
+      <div class="brand">值班管理</div>
+      <el-menu :default-active="route.path" router background-color="#1f2d3d" text-color="#cfd8e3" active-text-color="#409eff">
+        <el-menu-item v-for="item in menus" :key="item.path" :index="item.path">{{ item.label }}</el-menu-item>
+      </el-menu>
+    </el-aside>
+    <el-container>
+      <el-header class="header">
+        <div class="left">
+          <el-button text @click="collapsed = !collapsed">{{ collapsed ? '☰' : '«' }}</el-button>
+          <span class="title">{{ route.meta.title }}</span>
+        </div>
+        <div class="right">
+          <span class="who">{{ auth.user?.username }}（{{ roleLabel[auth.user?.role ?? ''] }}）</span>
+          <el-button text type="primary" @click="logout">退出</el-button>
+        </div>
+      </el-header>
+      <el-main>
+        <router-view />
+      </el-main>
+    </el-container>
+  </el-container>
 </template>
+
+<style scoped>
+.layout { height: 100%; }
+.aside { background: var(--duty-sidebar); }
+.brand { color: #fff; font-weight: 600; padding: 18px 20px; }
+.aside :deep(.el-menu) { border-right: none; }
+.header { display: flex; align-items: center; justify-content: space-between; background: #fff; border-bottom: 1px solid #e4e7ed; }
+.left { display: flex; align-items: center; gap: 8px; }
+.title { font-weight: 600; }
+.right { display: flex; align-items: center; gap: 8px; }
+.who { color: #606266; font-size: 13px; }
+@media (max-width: 768px) {
+  .aside { position: fixed; z-index: 10; height: 100%; }
+  .who { display: none; }
+}
+</style>
