@@ -11,5 +11,7 @@ async def health() -> dict:
 
 
 from app.api.v1 import auth as auth_router  # noqa: E402
+from app.api.v1 import org as org_router  # noqa: E402
 
 app.include_router(auth_router.router, prefix="/api/v1")
+app.include_router(org_router.router, prefix="/api/v1")
