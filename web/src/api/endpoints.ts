@@ -86,7 +86,11 @@ export const api = {
   readAllMessages: () => http.post('/messages/read-all').then((r) => r.data),
 
   persons: (roomId?: number) => http.get<PersonOut[]>('/persons', { params: { room_id: roomId } }).then((r) => r.data),
+  createStation: (name: string) =>
+    http.post<{ id: number; name: string }>('/stations', { name }).then((r) => r.data),
   rooms: () => http.get<{ id: number; station_id: number; name: string }[]>('/rooms').then((r) => r.data),
+  createRoom: (stationId: number, name: string) =>
+    http.post<{ id: number; station_id: number; name: string }>('/rooms', { station_id: stationId, name }).then((r) => r.data),
   createPerson: (payload: Record<string, unknown>) => http.post<PersonOut>('/persons', payload).then((r) => r.data),
   updatePerson: (id: number, payload: Record<string, unknown>) =>
     http.patch<PersonOut>(`/persons/${id}`, payload).then((r) => r.data),
