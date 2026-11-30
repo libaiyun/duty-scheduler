@@ -58,3 +58,9 @@ app.include_router(audit_router.router, prefix="/api/v1")
 from app.api.v1 import dashboard as dashboard_router  # noqa: E402
 
 app.include_router(dashboard_router.router, prefix="/api/v1")
+
+from app.api.v1 import miniapp_auth as miniapp_auth_router  # noqa: E402
+from app.api.v1 import system as system_router  # noqa: E402
+
+app.include_router(miniapp_auth_router.router, prefix="/api/v1")
+app.include_router(system_router.router, prefix="/api/v1")

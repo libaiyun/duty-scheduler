@@ -1,3 +1,4 @@
+import uuid
 from datetime import date
 
 from app.models import DutyShift, Person, Room, ShiftDefinition, Station
@@ -5,7 +6,7 @@ from app.models.enums import DutyStatus
 
 
 async def test_create_person_and_duty(session):
-    st = Station(name="重庆广播发射台")
+    st = Station(name=f"重庆广播发射台-{uuid.uuid4().hex[:8]}")
     session.add(st)
     await session.flush()
     room = Room(station_id=st.id, name="中波机房")
