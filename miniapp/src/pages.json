@@ -1,0 +1,27 @@
+{
+  "pages": [
+    { "path": "pages/login/index", "style": { "navigationBarTitleText": "登录" } },
+    { "path": "pages/home/index", "style": { "navigationBarTitleText": "值班首页" } },
+    { "path": "pages/roster/index", "style": { "navigationBarTitleText": "我的班次" } },
+    { "path": "pages/log/index", "style": { "navigationBarTitleText": "值班日志" } },
+    { "path": "pages/leave/index", "style": { "navigationBarTitleText": "我的请假" } },
+    { "path": "pages/changes/index", "style": { "navigationBarTitleText": "变更中心" } },
+    { "path": "pages/messages/index", "style": { "navigationBarTitleText": "消息" } },
+    { "path": "pages/profile/index", "style": { "navigationBarTitleText": "我的" } }
+  ],
+  "tabBar": {
+    "color": "#909399",
+    "selectedColor": "#409eff",
+    "list": [
+      { "pagePath": "pages/home/index", "text": "首页" },
+      { "pagePath": "pages/roster/index", "text": "班次" },
+      { "pagePath": "pages/changes/index", "text": "变更" },
+      { "pagePath": "pages/profile/index", "text": "我的" }
+    ]
+  },
+  "globalStyle": {
+    "navigationBarTextStyle": "white",
+    "navigationBarBackgroundColor": "#1f2d3d",
+    "backgroundColor": "#f5f7fa"
+  }
+}
