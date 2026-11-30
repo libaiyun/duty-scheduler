@@ -53,3 +53,17 @@ async def create_tpl(body: TemplateIn, db: AsyncSession = Depends(get_session), 
     await db.commit()
     await db.refresh(t)
     return await _to_out(db, t)
+
+
+from app.services.resort import resort_roster  # noqa: E402
+
+
+@router.post("/{template_id}/apply")
+async def apply_template(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
+    t = await db.get(CycleTemplate, template_id)
+    if not t:
+        raise not_found("模板不存在")
+    ensure_room_access(actor, t.room_id)
+    conflicts = await resort_roster(db, t.room_id, t.effective_from, days=90)
+    await db.commit()
+    return {"conflict_count": len(conflicts), "conflict_ids": [c.id for c in conflicts]}

@@ -81,7 +81,19 @@ async def disable_person(person_id: int, db: AsyncSession = Depends(get_session)
         ensure_room_access(actor, p.room_id)
     if actor.id == p.id:
         raise forbidden("不能停用自己")
-    # 未来未开始班次校验在 Task 7/8 完成后补充（见 Task 8 Step 6）
+    from datetime import date as _date
+    from sqlalchemy import select as _select
+    from app.models import DutyShift as _DutyShift
+
+    today = _date.today()
+    future = (await db.execute(
+        _select(_DutyShift.id).where(
+            _DutyShift.original_person_id == p.id,
+            _DutyShift.duty_date >= today,
+        )
+    )).scalars().all()
+    if future:
+        raise AppError("has_future_shifts", f"存在 {len(future)} 个未来未开始班次，请先重排清理", 409)
     p.status = PersonStatus.disabled
     await db.commit()
     await db.refresh(p)
