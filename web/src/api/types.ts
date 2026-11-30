@@ -1,0 +1,192 @@
+export type Role = 'operator' | 'maintenance' | 'director' | 'admin'
+
+export interface TokenOut {
+  access_token: string
+  refresh_token: string
+  token_type: string
+}
+
+export interface PersonOut {
+  id: number
+  room_id: number | null
+  name: string
+  employee_no: string | null
+  role: Role
+  phone: string | null
+  status: string
+  username: string | null
+}
+
+export interface ShiftOut {
+  id: number
+  room_id: number
+  name: string
+  start_time: string
+  end_time: string
+  required_count: number
+  color: string
+  status: string
+}
+
+export interface SlotOut {
+  day_index: number
+  shift_def_id: number
+  person_id: number
+  slot_index: number
+}
+
+export interface TemplateOut {
+  id: number
+  room_id: number
+  version: number
+  cycle_days: number
+  effective_from: string
+  status: string
+  slots: SlotOut[]
+}
+
+export interface RosterItem {
+  id: number
+  duty_date: string
+  shift_def_id: number
+  slot_index: number
+  shift_name: string
+  start_time: string
+  end_time: string
+  required_count: number
+  color: string
+  original_person_id: number
+  actual_person_id: number
+  status: 'scheduled' | 'leave_pending' | 'covered' | 'conflict'
+  mark: 'none' | 'swap' | 'cover' | 'substitute'
+  leave_request_id: number | null
+  coverage_id: number | null
+  conflict_reason: string | null
+  person_name?: string
+}
+
+export interface LeaveOption {
+  duty_shift_id: number
+  duty_date: string
+  shift_name: string
+  start_time: string
+  end_time: string
+  reason: string | null
+}
+
+export interface LeaveOut {
+  id: number
+  person_id: number
+  leave_type: string
+  reason: string
+  date_from: string
+  date_to: string
+  status: string
+  items: { duty_shift_id: number; duty_date: string; shift_name: string }[]
+}
+
+export interface Candidate {
+  person_id: number
+  name: string
+  coverage_30d: number
+  holiday: boolean
+  conflict: boolean
+}
+
+export interface ShiftCandidates {
+  duty_shift_id: number
+  duty_date: string
+  shift_name: string
+  candidates: Candidate[]
+}
+
+export interface CoverageOut {
+  id: number
+  duty_shift_id: number
+  assignee_id: number
+  status: string
+  forced: boolean
+}
+
+export interface SwapOut {
+  id: number
+  initiator_id: number
+  target_id: number
+  status: string
+}
+
+export interface SubstituteOut {
+  id: number
+  requester_id: number
+  substitute_id: number
+  duty_shift_id: number
+  status: string
+}
+
+export interface DutyLogOut {
+  id: number
+  duty_shift_id: number
+  duty_date: string
+  shift_name: string
+  author_id: number
+  author_name: string | null
+  conclusion: 'normal' | 'abnormal'
+  equipment_status: string | null
+  issues_handling: string | null
+  handover: string | null
+  remark: string | null
+  has_broadcast_incident: boolean
+  editable: boolean
+}
+
+export interface MessageOut {
+  id: number
+  type: string
+  title: string
+  content: string
+  ref_type: string | null
+  ref_id: number | null
+  is_read: boolean
+  created_at: string
+}
+
+export interface DashboardOut {
+  room_id: number | null
+  today: string
+  today_shifts: {
+    duty_shift_id: number
+    shift_name: string
+    start_time: string
+    end_time: string
+    person_name: string | null
+    status: string
+    mark: string
+  }[]
+  my_upcoming: {
+    duty_shift_id: number
+    duty_date: string
+    shift_name: string
+    start_time: string
+    end_time: string
+  }[]
+  pending: Record<string, number>
+  safe_days: number | null
+  unread_messages: number
+}
+
+export interface AttendanceOut {
+  year: number
+  month: number
+  columns: { id: number; name: string; color: string }[]
+  rows: {
+    person_id: number
+    name: string
+    role: Role
+    status: string
+    duty_counts: Record<string, number>
+    total_duty: number
+    leave_count: number
+    cover_count: number
+    substitute_count: number
+  }[]
+}

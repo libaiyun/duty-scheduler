@@ -1,0 +1,30 @@
+:root {
+  --duty-bg: #f5f7fa;
+  --duty-sidebar: #1f2d3d;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  background: var(--duty-bg);
+}
+
+.page {
+  padding: 16px;
+}
+
+.page-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+@media (max-width: 768px) {
+  .page {
+    padding: 8px;
+  }
+}
