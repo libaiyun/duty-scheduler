@@ -19,21 +19,20 @@ const isAdmin = computed(() => auth.isAdmin)
 const isDirector = computed(() => auth.isDirector)
 
 async function load(): Promise<void> {
-  try {
-    const stations = await api.stations()
-    hasOrg.value = stations.length > 0
-  } catch {
-    hasOrg.value = false
-  }
-
   if (isAdmin.value) {
-    // 管理员只负责建台站机房；班次/模板属于机房主任职责，避免 403
+    try {
+      const stations = await api.stations()
+      hasOrg.value = stations.length > 0
+    } catch {
+      hasOrg.value = false
+    }
     step.value = hasOrg.value ? 1 : 0
     counts.value = { shifts: 0, persons: 0, templates: 0 }
     return
   }
 
   if (isDirector.value) {
+    // director 不调 stations（admin only），直接加载本机房班次/人员/模板
     const [shifts, persons, tpls] = await Promise.all([api.shifts(), api.persons(), api.templates()])
     counts.value = { shifts: shifts.length, persons: persons.length, templates: tpls.length }
     templates.value = tpls
