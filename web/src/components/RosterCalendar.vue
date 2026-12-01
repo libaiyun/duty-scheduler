@@ -48,7 +48,7 @@ function chipClass(item: RosterItem): Record<string, boolean> {
            :class="{ outside: day.month() !== dayjs(month + '-01').month(), today: day.isSame(dayjs(), 'day') }">
         <div class="date">{{ day.date() }}</div>
         <div v-for="item in itemsOf(day)" :key="item.id" class="chip" :class="chipClass(item)"
-             :title="`${item.shift_name} ${item.start_time}-${item.end_time}`" @click="emit('pick', item)">
+             :title="`${item.shift_name} ${item.start_time}-${item.end_time <= item.start_time ? '次日' : ''}${item.end_time}`" @click="emit('pick', item)">
           <span class="name">{{ item.shift_name }}</span>
           <span v-if="item.mark !== 'none'" class="mark">{{ markLabel[item.mark] }}</span>
           <span v-if="item.status === 'leave_pending'" class="mark">假</span>

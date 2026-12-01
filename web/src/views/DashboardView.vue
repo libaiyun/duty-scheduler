@@ -35,7 +35,7 @@ onMounted(load)
           <div v-else-if="!data?.today_shifts.length" class="empty">今日暂无排班</div>
           <div v-for="item in data?.today_shifts" :key="item.duty_shift_id" class="shift-row">
             <el-tag effect="plain">{{ item.shift_name }}</el-tag>
-            <span class="time">{{ item.start_time }} - {{ item.end_time }}</span>
+            <span class="time">{{ item.start_time }} - {{ item.end_time <= item.start_time ? '次日' : '' }}{{ item.end_time }}</span>
             <span class="person">{{ item.person_name ?? '未指派' }}</span>
             <el-tag v-if="item.mark !== 'none'" type="warning" size="small">{{ markLabel[item.mark] }}</el-tag>
             <el-tag v-if="item.status === 'leave_pending'" type="danger" size="small">请假中·待顶班</el-tag>
@@ -64,7 +64,7 @@ onMounted(load)
             <el-table-column prop="duty_date" label="日期" width="110" />
             <el-table-column prop="shift_name" label="班次" />
             <el-table-column label="时间">
-              <template #default="{ row }">{{ row.start_time }} - {{ row.end_time }}</template>
+              <template #default="{ row }">{{ row.start_time }} - {{ row.end_time <= row.start_time ? '次日' : '' }}{{ row.end_time }}</template>
             </el-table-column>
           </el-table>
         </el-card>

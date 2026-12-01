@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -24,7 +24,9 @@ async def _valid_shift(db: AsyncSession, shift_id: int, owner_id: int) -> DutySh
         raise AppError("not_yours", "班次不属于该人员", 403)
     now = datetime.now(TZ)
     end_dt = datetime.combine(ds.duty_date, ds.end_time or time.max, tzinfo=TZ)
-    if ds.duty_date < date.today() or now >= end_dt or ds.status != DutyStatus.scheduled \
+    if ds.end_time and ds.start_time and ds.end_time <= ds.start_time:
+        end_dt += timedelta(days=1)
+    if now >= end_dt or ds.status != DutyStatus.scheduled \
             or ds.leave_request_id or ds.swap_request_id or ds.substitute_request_id:
         raise AppError("shift_unavailable", "班次不可换班（已结束或已占用）", 409)
     return ds

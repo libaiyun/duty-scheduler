@@ -1,4 +1,4 @@
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
@@ -25,7 +25,9 @@ async def create_substitute(db: AsyncSession, requester: Person, substitute_id: 
         raise AppError("not_yours", "只能对自己的班次发起代班", 403)
     now = datetime.now(TZ)
     end_dt = datetime.combine(ds.duty_date, ds.end_time or time.max, tzinfo=TZ)
-    if ds.duty_date < date.today() or now >= end_dt or ds.status != DutyStatus.scheduled \
+    if ds.end_time and ds.start_time and ds.end_time <= ds.start_time:
+        end_dt += timedelta(days=1)
+    if now >= end_dt or ds.status != DutyStatus.scheduled \
             or ds.leave_request_id or ds.swap_request_id or ds.substitute_request_id:
         raise AppError("shift_unavailable", "班次不可代班（已结束或已占用）", 409)
     sub = await db.get(Person, substitute_id)

@@ -44,11 +44,11 @@ async function load(): Promise<void> {
   myShifts.value = all.filter((r) => {
     if (r.actual_person_id !== myId.value) return false
     if (r.status !== 'scheduled' || r.mark !== 'none') return false
-    if (r.duty_date < from) return false
-    if (r.duty_date === from) {
-      const end = dayjs(r.duty_date + 'T' + r.end_time + TZ)
-      if (end.isValid() && now.isAfter(end)) return false
+    let end = dayjs(r.duty_date + 'T' + r.end_time + TZ)
+    if (r.end_time <= r.start_time) {
+      end = end.add(1, 'day')
     }
+    if (end.isValid() && now.isAfter(end)) return false
     return true
   })
 }

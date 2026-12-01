@@ -60,7 +60,10 @@ const TZ = '+08:00'
 
 function shiftEnded(item: RosterItem): boolean {
   const now = dayjs(dayjs().format('YYYY-MM-DDTHH:mm:ss') + TZ)
-  const end = dayjs(item.duty_date + 'T' + item.end_time + TZ)
+  let end = dayjs(item.duty_date + 'T' + item.end_time + TZ)
+  if (item.end_time <= item.start_time) {
+    end = end.add(1, 'day')
+  }
   return now.isAfter(end)
 }
 
@@ -156,7 +159,7 @@ onMounted(load)
         <div v-for="item in row.items" :key="item.id" class="week-item"
              :class="{ mine: item.actual_person_id === myId, picked: selected?.id === item.id }"
              @click="pick(item)">
-          <span>{{ item.shift_name }} {{ item.start_time }}-{{ item.end_time }}</span>
+          <span>{{ item.shift_name }} {{ item.start_time }}-{{ item.end_time <= item.start_time ? '次日' : '' }}{{ item.end_time }}</span>
           <span v-if="item.mark !== 'none'" class="tag">{{ { swap: '换', cover: '顶', substitute: '代' }[item.mark] }}</span>
           <span v-if="item.status === 'leave_pending'" class="tag danger">请假中</span>
         </div>

@@ -38,7 +38,11 @@ onMounted(load)
     <el-table :data="rows">
       <el-table-column prop="name" label="名称" width="110" />
       <el-table-column prop="start_time" label="开始" width="100" />
-      <el-table-column prop="end_time" label="结束" width="100" />
+      <el-table-column label="结束" width="120">
+        <template #default="{ row }">
+          <span v-if="row.end_time <= row.start_time" style="color: #e6a23c">次日 </span>{{ row.end_time }}
+        </template>
+      </el-table-column>
       <el-table-column prop="required_count" label="人数" width="80" />
       <el-table-column prop="status" label="状态" width="90" />
       <el-table-column label="操作" width="100">
@@ -56,6 +60,9 @@ onMounted(load)
         </el-form-item>
         <el-form-item label="结束">
           <el-time-picker v-model="form.end_time" value-format="HH:mm" format="HH:mm" />
+          <div v-if="form.end_time <= form.start_time" style="color: #e6a23c; font-size: 12px; margin-top: 4px">
+            结束时间早于开始时间，表示跨天班次（次日 {{ form.end_time }} 结束）
+          </div>
         </el-form-item>
         <el-form-item label="人数">
           <el-input-number v-model="form.required_count" :min="1" />

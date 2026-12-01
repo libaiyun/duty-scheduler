@@ -51,7 +51,7 @@ async def reset_demo(db: AsyncSession) -> dict:
                         required_count=1, color="#409eff"),
         ShiftDefinition(room_id=room.id, name="中班", start_time=time(8, 0), end_time=time(16, 0),
                         required_count=1, color="#67c23a"),
-        ShiftDefinition(room_id=room.id, name="晚班", start_time=time(16, 0), end_time=time(23, 59),
+        ShiftDefinition(room_id=room.id, name="晚班", start_time=time(16, 0), end_time=time(0, 0),
                         required_count=1, color="#e6a23c"),
     ]
     db.add_all(shifts)

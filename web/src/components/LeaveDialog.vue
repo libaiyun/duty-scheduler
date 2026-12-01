@@ -131,7 +131,7 @@ watch(() => props.modelValue, async (open) => {
         <el-form-item label="本周班次">
           <el-checkbox-group v-model="checked" class="shift-grid">
             <el-checkbox v-for="o in available" :key="o.duty_shift_id" :value="o.duty_shift_id">
-              {{ o.duty_date }} {{ o.shift_name }} {{ o.start_time }}-{{ o.end_time }}
+              {{ o.duty_date }} {{ o.shift_name }} {{ o.start_time }}-{{ o.end_time <= o.start_time ? '次日' : '' }}{{ o.end_time }}
             </el-checkbox>
           </el-checkbox-group>
           <div v-if="!available.length" class="hint">本周无可请假班次</div>
