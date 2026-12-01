@@ -14,8 +14,19 @@ const form = ref({ station_name: '', room_name: '' })
 const counts = ref({ shifts: 0, persons: 0, templates: 0 })
 const templates = ref<TemplateOut[]>([])
 const chosen = ref<number | null>(null)
+const hasOrg = ref(false)
 
 async function load(): Promise<void> {
+  try {
+    const stations = await api.stations()
+    hasOrg.value = stations.length > 0
+  } catch {
+    hasOrg.value = false
+  }
+  if (hasOrg.value) {
+    ElMessage.info('已检测到现有台站机房，跳至下一步')
+    step.value = 1
+  }
   const [shifts, persons, tpls] = await Promise.all([api.shifts(), api.persons(), api.templates()])
   counts.value = { shifts: shifts.length, persons: persons.length, templates: tpls.length }
   templates.value = tpls
@@ -29,6 +40,12 @@ async function createOrg(): Promise<void> {
   }
   if (!form.value.station_name || !form.value.room_name) {
     ElMessage.warning('请填写台站与机房名称')
+    return
+  }
+  if (hasOrg.value) {
+    ElMessage.info('已有台站机房，跳过创建')
+    step.value = 1
+    await load()
     return
   }
   const station = await api.createStation(form.value.station_name)

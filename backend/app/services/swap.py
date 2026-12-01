@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime, time
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,6 +9,8 @@ from app.models import DutyShift, Person, SwapItem, SwapRequest
 from app.models.enums import DutyMark, DutyStatus, Role, SwapStatus
 from app.services.leave import notify
 
+TZ = ZoneInfo("Asia/Shanghai")
+
 
 async def _valid_shift(db: AsyncSession, shift_id: int, owner_id: int) -> DutyShift:
     ds = await db.get(DutyShift, shift_id)
@@ -15,13 +18,17 @@ async def _valid_shift(db: AsyncSession, shift_id: int, owner_id: int) -> DutySh
         raise AppError("invalid_shift", "班次不存在", 400)
     if ds.original_person_id != owner_id:
         raise AppError("not_yours", "班次不属于该人员", 403)
-    if ds.duty_date < date.today() or ds.status != DutyStatus.scheduled or ds.leave_request_id \
-            or ds.swap_request_id or ds.substitute_request_id:
-        raise AppError("shift_unavailable", "班次不可换班", 409)
+    now = datetime.now(TZ)
+    end_dt = datetime.combine(ds.duty_date, ds.end_time or time.max, tzinfo=TZ)
+    if ds.duty_date < date.today() or now >= end_dt or ds.status != DutyStatus.scheduled \
+            or ds.leave_request_id or ds.swap_request_id or ds.substitute_request_id:
+        raise AppError("shift_unavailable", "班次不可换班（已结束或已占用）", 409)
     return ds
 
 
 async def create_swap(db: AsyncSession, initiator: Person, target_id: int, pairs) -> SwapRequest:
+    if target_id == initiator.id:
+        raise AppError("self_swap", "不可与自己换班", 400)
     if not pairs or len({p.initiator_shift_id for p in pairs}) != len(pairs):
         raise AppError("bad_pairs", "换班班次数量需一致且不可重复", 400)
     initiator_ids = {p.initiator_shift_id for p in pairs}

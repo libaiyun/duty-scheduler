@@ -86,6 +86,7 @@ export const api = {
   readAllMessages: () => http.post('/messages/read-all').then((r) => r.data),
 
   persons: (roomId?: number) => http.get<PersonOut[]>('/persons', { params: { room_id: roomId } }).then((r) => r.data),
+  stations: () => http.get<{ id: number; name: string; status: string }[]>('/stations').then((r) => r.data),
   createStation: (name: string) =>
     http.post<{ id: number; name: string }>('/stations', { name }).then((r) => r.data),
   rooms: () => http.get<{ id: number; station_id: number; name: string }[]>('/rooms').then((r) => r.data),

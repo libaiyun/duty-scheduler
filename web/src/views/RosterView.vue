@@ -55,8 +55,26 @@ function switchView(): void {
   load()
 }
 
+function shiftEnded(item: RosterItem): boolean {
+  const now = dayjs()
+  if (item.duty_date < now.format('YYYY-MM-DD')) return true
+  if (item.duty_date === now.format('YYYY-MM-DD')) {
+    const end = dayjs(item.duty_date + 'T' + item.end_time)
+    if (!end.isValid()) return false
+    return now.isAfter(end)
+  }
+  return false
+}
+
 async function pick(item: RosterItem): Promise<void> {
-  if (item.duty_date < dayjs().format('YYYY-MM-DD')) return
+  if (shiftEnded(item)) {
+    ElMessage.warning('班次已结束，不可发起换班')
+    return
+  }
+  if (item.status !== 'scheduled' || item.mark !== 'none') {
+    ElMessage.warning('班次已占用，不可换班')
+    return
+  }
   if (item.actual_person_id === myId.value) {
     selected.value = selected.value?.id === item.id ? null : item
     if (selected.value) ElMessage.info('已选中你的班次，请再点击对方班次发起换班')
@@ -64,6 +82,11 @@ async function pick(item: RosterItem): Promise<void> {
   }
   if (!selected.value) {
     ElMessage.info('请先选择自己的一个班次')
+    return
+  }
+  if (shiftEnded(selected.value) || selected.value.mark !== 'none') {
+    selected.value = null
+    ElMessage.warning('已选班次已结束/占用，请重新选择')
     return
   }
   const mine = selected.value

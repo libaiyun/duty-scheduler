@@ -26,7 +26,17 @@ async function load(): Promise<void> {
   substitutes.value = await api.substitutes()
   const from = dayjs().format('YYYY-MM-DD')
   const to = dayjs().add(60, 'day').format('YYYY-MM-DD')
-  myShifts.value = (await api.roster(from, to)).filter((r) => r.actual_person_id === myId.value)
+  const all = await api.roster(from, to)
+  myShifts.value = all.filter((r) => {
+    if (r.actual_person_id !== myId.value) return false
+    if (r.status !== 'scheduled' || r.mark !== 'none') return false
+    if (r.duty_date < from) return false
+    if (r.duty_date === from) {
+      const end = dayjs(r.duty_date + 'T' + r.end_time)
+      if (end.isValid() && dayjs().isAfter(end)) return false
+    }
+    return true
+  })
 }
 
 async function confirmSwap(id: number): Promise<void> {
@@ -68,6 +78,10 @@ async function rejectSub(id: number): Promise<void> {
 async function createSub(): Promise<void> {
   if (!form.value.substitute_id || !form.value.duty_shift_id) {
     ElMessage.warning('请选择代班人与班次')
+    return
+  }
+  if (form.value.substitute_id === myId.value) {
+    ElMessage.warning('不可代班自己')
     return
   }
   await api.createSubstitute(form.value.substitute_id, form.value.duty_shift_id)
@@ -124,7 +138,8 @@ onMounted(load)
               </el-select>
             </el-form-item>
             <el-form-item label="代班人ID">
-              <el-input-number v-model="form.substitute_id" :min="1" controls-position="right" />
+              <el-input-number v-model="form.substitute_id" :min="1" :step="1"
+                               :disabled="form.substitute_id === myId" />
             </el-form-item>
             <el-form-item>
               <el-button type="primary" @click="createSub">提交</el-button>

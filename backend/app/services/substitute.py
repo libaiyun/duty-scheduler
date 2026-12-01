@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime, time
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -9,14 +10,20 @@ from app.models.enums import DutyMark, DutyStatus, Role, SubstituteStatus
 from app.services.coverage import has_time_conflict
 from app.services.leave import notify
 
+TZ = ZoneInfo("Asia/Shanghai")
+
 
 async def create_substitute(db: AsyncSession, requester: Person, substitute_id: int, duty_shift_id: int) -> SubstituteRequest:
+    if substitute_id == requester.id:
+        raise AppError("self_substitute", "不可代班自己", 400)
     ds = await db.get(DutyShift, duty_shift_id)
     if not ds or ds.original_person_id != requester.id:
         raise AppError("not_yours", "只能对自己的班次发起代班", 403)
-    if ds.duty_date < date.today() or ds.status != DutyStatus.scheduled or ds.leave_request_id \
-            or ds.swap_request_id or ds.substitute_request_id:
-        raise AppError("shift_unavailable", "班次不可代班", 409)
+    now = datetime.now(TZ)
+    end_dt = datetime.combine(ds.duty_date, ds.end_time or time.max, tzinfo=TZ)
+    if ds.duty_date < date.today() or now >= end_dt or ds.status != DutyStatus.scheduled \
+            or ds.leave_request_id or ds.swap_request_id or ds.substitute_request_id:
+        raise AppError("shift_unavailable", "班次不可代班（已结束或已占用）", 409)
     sub = await db.get(Person, substitute_id)
     if not sub or sub.room_id != requester.room_id or sub.status.value != "active":
         raise AppError("invalid_substitute", "代班人无效", 400)
