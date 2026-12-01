@@ -121,6 +121,20 @@ docker compose --profile build run --rm web-build
 
 说明：该步骤在容器内 `npm install && npm run build`，把 `web/dist/` 写入命名卷 `webdist`，nginx 直接挂载该卷。**每次前端代码变更后都要重跑这一步**，否则线上仍是旧页面。
 
+> 服务器内存 < 2G 时容器内构建可能 OOM。可改为「本机构建 + 上传」：
+>
+> ```bash
+> # 本地
+> cd web && npm run build
+> scp -P <SSH端口> -i <私钥> -r dist root@<服务器IP>:/tmp/duty-web
+>
+> # 服务器
+> docker run --rm -v deploy_webdist:/out -v /tmp/duty-web:/src:ro alpine \
+>   sh -c 'rm -rf /out/* && cp -r /src/. /out/ && chmod -R a+rX /out'
+> ```
+>
+> 注意 `chmod -R a+rX` 不可省略：上传的文件若保留 `700` 权限，nginx 的 worker 用户无法遍历目录，表现为所有 `/assets/*` 返回 index.html（页面白屏）。
+
 ### 步骤 5：启动服务
 
 ```bash
@@ -358,6 +372,7 @@ docker compose up -d --build backend nginx
 | --- | --- | --- | --- |
 | 打开 IP 显示 502/504 | backend 未 healthy 或崩溃 | `docker compose ps`；`docker compose logs --tail=100 backend` | 看堆栈；常见为数据库连不上或迁移失败 |
 | 页面白屏但 `curl /` 是 200 | webdist 卷为空（未执行 web-build） | `docker compose exec nginx ls /usr/share/nginx/html` | 重跑 `docker compose --profile build run --rm web-build` |
+| 页面白屏，`/assets/*.js` 返回的是 index.html 内容 | 静态目录权限过严（如 `700`），nginx worker 无法遍历 | `docker compose exec nginx ls -ld /usr/share/nginx/html/assets` | `docker run --rm -v deploy_webdist:/out alpine chmod -R a+rX /out` |
 | 登录 401 `invalid_credentials` | 账号不存在或密码错 | `docker compose exec postgres psql -U duty -d duty -c "select id,username,role from persons;"` | 用第 3 章步骤 6 建账号；确认没在空库上直接登录 |
 | 所有接口 401 且刷新无效 | `JWT_SECRET` 被改，旧令牌失效 | — | 清浏览器 localStorage 重新登录即可 |
 | 后端起不来，日志有 `InsecureKeyLengthWarning` 之外无报错 | 隐患，非致命 | — | 换 ≥32 字节 `JWT_SECRET` |
