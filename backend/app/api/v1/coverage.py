@@ -13,7 +13,7 @@ from app.schemas.coverage import (
 from app.services import coverage as svc
 
 router = APIRouter(tags=["coverage"])
-director = require_roles(Role.director)
+director = require_roles(Role.director, Role.admin)
 
 
 @router.get("/leaves/{leave_id}/coverage-candidates", response_model=list[ShiftCandidatesOut])
@@ -21,7 +21,7 @@ async def candidates(leave_id: int, db: AsyncSession = Depends(get_session), act
     leave = await db.get(LeaveRequest, leave_id)
     if not leave:
         raise not_found("请假单不存在")
-    if leave.room_id != actor.room_id:
+    if actor.role != Role.admin and leave.room_id != actor.room_id:
         raise AppError("forbidden", "无权操作其他机房", 403)
     items = (await db.execute(
         select(LeaveRequestItem).where(LeaveRequestItem.leave_request_id == leave_id)
@@ -45,7 +45,7 @@ async def leave_coverages(leave_id: int, db: AsyncSession = Depends(get_session)
     leave = await db.get(LeaveRequest, leave_id)
     if not leave:
         raise not_found("请假单不存在")
-    if leave.room_id != actor.room_id:
+    if actor.role != Role.admin and leave.room_id != actor.room_id:
         raise AppError("forbidden", "无权操作其他机房", 403)
     rows = (await db.execute(
         select(Coverage).where(Coverage.leave_request_id == leave_id).order_by(Coverage.id)
@@ -58,7 +58,7 @@ async def batch_assign(leave_id: int, body: BatchAssignIn, db: AsyncSession = De
     leave = await db.get(LeaveRequest, leave_id)
     if not leave:
         raise not_found("请假单不存在")
-    if leave.room_id != actor.room_id:
+    if actor.role != Role.admin and leave.room_id != actor.room_id:
         raise AppError("forbidden", "无权操作其他机房", 403)
     succeeded, failed = [], []
     for a in body.assignments:

@@ -14,7 +14,7 @@ from app.services.audit import write_audit
 from app.services.leave import create_leave, leave_options, rollback_unstarted
 
 router = APIRouter(prefix="/leaves", tags=["leaves"])
-director = require_roles(Role.director)
+director = require_roles(Role.director, Role.admin)
 
 
 async def _to_out(db: AsyncSession, lv: LeaveRequest) -> LeaveOut:
@@ -88,7 +88,7 @@ async def reject(leave_id: int, db: AsyncSession = Depends(get_session), actor: 
     lv = await db.get(LeaveRequest, leave_id)
     if not lv:
         raise not_found("请假单不存在")
-    if lv.room_id != actor.room_id:
+    if actor.role != Role.admin and lv.room_id != actor.room_id:
         raise AppError("forbidden", "无权操作其他机房", 403)
     if lv.status != LeaveStatus.pending:
         raise AppError("bad_state", "仅待审批单可驳回", 409)
@@ -107,7 +107,7 @@ async def void(leave_id: int, db: AsyncSession = Depends(get_session), actor: Pe
     lv = await db.get(LeaveRequest, leave_id)
     if not lv:
         raise not_found("请假单不存在")
-    if lv.room_id != actor.room_id:
+    if actor.role != Role.admin and lv.room_id != actor.room_id:
         raise AppError("forbidden", "无权操作其他机房", 403)
     if lv.status not in (LeaveStatus.awaiting_coverage, LeaveStatus.approved):
         raise AppError("bad_state", "仅顶班待确认/已生效可作废", 409)

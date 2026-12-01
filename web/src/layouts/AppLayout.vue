@@ -19,21 +19,29 @@ const menus = computed<MenuItem[]>(() => {
   const base: MenuItem[] = [
     { path: '/dashboard', label: '首页' },
     { path: '/roster', label: '排班日历' },
-    { path: '/leaves', label: '我的请假' },
+  ]
+  // 值机员和主任可发起请假；admin/检修班不显示此菜单
+  if (auth.user?.role === 'operator' || auth.isDirector) {
+    base.push({ path: '/leaves', label: '我的请假' })
+  }
+  base.push(
     { path: '/changes', label: '变更中心' },
     { path: '/logs', label: '值班日志' },
     { path: '/attendance', label: '考勤统计' },
     { path: '/messages', label: '消息中心' },
-  ]
-  if (auth.isDirector) base.push({ path: '/approval', label: '审批与顶班' })
-  if (auth.isDirector || auth.isAdmin) {
+  )
+  // 审批与顶班：主任和管理员都有
+  if (auth.canManage) base.push({ path: '/approval', label: '审批与顶班' })
+  if (auth.canManage) {
     base.push({ path: '/admin/persons', label: '人员管理' })
     base.push({ path: '/admin/audit', label: '操作日志' })
   }
+  // 班次配置/排班模板：仅主任
   if (auth.isDirector) {
     base.push({ path: '/admin/shifts', label: '班次配置' })
     base.push({ path: '/admin/templates', label: '排班模板' })
   }
+  // 系统管理：仅管理员
   if (auth.isAdmin) base.push({ path: '/admin/system', label: '系统管理' })
   if (auth.canManage) base.push({ path: '/admin/wizard', label: '初始化向导' })
   base.push({ path: '/profile', label: '个人中心' })
