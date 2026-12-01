@@ -17,6 +17,7 @@ class PersonUpdateIn(BaseModel):
     name: str | None = None
     role: Role | None = None
     phone: str | None = None
+    room_id: int | None = None
     password: str | None = Field(default=None, min_length=6)
 
 

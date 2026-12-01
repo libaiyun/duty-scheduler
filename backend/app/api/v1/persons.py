@@ -57,8 +57,37 @@ async def update_person(person_id: int, body: PersonUpdateIn, db: AsyncSession =
         ensure_room_access(actor, p.room_id)
         if body.role == Role.admin:
             raise forbidden("主任不能设系统管理员")
+        if body.room_id is not None and body.room_id != p.room_id:
+            raise forbidden("主任不能变更人员机房")
     if actor.id == p.id and body.role is not None and body.role != p.role:
         raise forbidden("不能修改自己的角色")
+
+    new_role = body.role if body.role is not None else p.role
+    new_room = body.room_id if body.room_id is not None else p.room_id
+    if actor.role == Role.director:
+        new_room = p.room_id
+    if new_role == Role.admin:
+        new_room = None
+    elif new_room is None:
+        raise AppError("room_required", "非管理员必须指定机房", 400)
+    if new_room is None:
+        p.room_id = None
+    elif new_room != p.room_id:
+        from datetime import date as _date
+        from app.models import DutyShift as _DutyShift, Room as _Room
+
+        if await db.get(_Room, new_room) is None:
+            raise AppError("room_not_found", "机房不存在", 400)
+        future = (await db.execute(
+            select(_DutyShift.id).where(
+                _DutyShift.original_person_id == p.id,
+                _DutyShift.duty_date >= _date.today(),
+            )
+        )).scalars().all()
+        if future:
+            raise AppError("has_future_shifts", f"存在 {len(future)} 个未来班次，请先重排后再变更机房", 409)
+        p.room_id = new_room
+
     if body.name is not None:
         p.name = body.name
     if body.phone is not None:
