@@ -5,8 +5,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
-from app.models import DutyShift, Person, SwapItem, SwapRequest
-from app.models.enums import DutyMark, DutyStatus, Role, SwapStatus
+from app.models import (
+    DutyShift, LeaveRequest, LeaveRequestItem, Person, SubstituteRequest, SwapItem, SwapRequest,
+)
+from app.models.enums import (
+    DutyMark, DutyStatus, LeaveStatus, Role, SubstituteStatus, SwapStatus,
+)
 from app.services.leave import notify
 
 TZ = ZoneInfo("Asia/Shanghai")
@@ -38,6 +42,36 @@ async def create_swap(db: AsyncSession, initiator: Person, target_id: int, pairs
     for p in pairs:
         await _valid_shift(db, p.initiator_shift_id, initiator.id)
         await _valid_shift(db, p.target_shift_id, target_id)
+    dup = (await db.execute(
+        select(SwapRequest.id)
+        .join(SwapItem, SwapItem.swap_request_id == SwapRequest.id)
+        .where(
+            SwapRequest.status == SwapStatus.pending,
+            SwapRequest.initiator_id == initiator.id,
+            SwapItem.initiator_shift_id.in_(initiator_ids),
+        )
+    )).scalars().first()
+    if dup is not None:
+        raise AppError("duplicate_swap", "该班次已有待确认的换班申请", 409)
+    all_ids = initiator_ids | target_ids
+    pending_sub = (await db.execute(
+        select(SubstituteRequest.id).where(
+            SubstituteRequest.status == SubstituteStatus.pending,
+            SubstituteRequest.duty_shift_id.in_(all_ids),
+        )
+    )).scalars().first()
+    if pending_sub is not None:
+        raise AppError("shift_unavailable", "所选班次已有待确认的代班申请", 409)
+    pending_leave = (await db.execute(
+        select(LeaveRequestItem.id)
+        .join(LeaveRequest, LeaveRequest.id == LeaveRequestItem.leave_request_id)
+        .where(
+            LeaveRequest.status.in_((LeaveStatus.pending, LeaveStatus.awaiting_coverage, LeaveStatus.approved)),
+            LeaveRequestItem.duty_shift_id.in_(all_ids),
+        )
+    )).scalars().first()
+    if pending_leave is not None:
+        raise AppError("shift_unavailable", "所选班次已有待审批/生效中的请假", 409)
     sw = SwapRequest(room_id=initiator.room_id, initiator_id=initiator.id, target_id=target_id)
     db.add(sw)
     await db.flush()
@@ -68,6 +102,8 @@ async def confirm(db: AsyncSession, sw: SwapRequest, actor: Person) -> None:
     )).scalars().all()
     for did in directors:
         await notify(db, did, "swap_effective", "换班已生效", f"换班 #{sw.id} 已生效", "swap", sw.id)
+    await notify(db, sw.initiator_id, "swap_effective", "换班已生效",
+                 f"换班 #{sw.id} 已由对方确认，排班已互换", "swap", sw.id)
     await db.flush()
 
 

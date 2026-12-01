@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { api } from '@/api/endpoints'
@@ -15,6 +15,8 @@ const counts = ref({ shifts: 0, persons: 0, templates: 0 })
 const templates = ref<TemplateOut[]>([])
 const chosen = ref<number | null>(null)
 const hasOrg = ref(false)
+const isAdmin = computed(() => auth.isAdmin)
+const isDirector = computed(() => auth.isDirector)
 
 async function load(): Promise<void> {
   try {
@@ -23,18 +25,25 @@ async function load(): Promise<void> {
   } catch {
     hasOrg.value = false
   }
-  if (hasOrg.value) {
-    ElMessage.info('已检测到现有台站机房，跳至下一步')
+
+  if (isAdmin.value) {
+    // 管理员只负责建台站机房；班次/模板属于机房主任职责，避免 403
+    step.value = hasOrg.value ? 1 : 0
+    counts.value = { shifts: 0, persons: 0, templates: 0 }
+    return
+  }
+
+  if (isDirector.value) {
+    const [shifts, persons, tpls] = await Promise.all([api.shifts(), api.persons(), api.templates()])
+    counts.value = { shifts: shifts.length, persons: persons.length, templates: tpls.length }
+    templates.value = tpls
+    chosen.value = tpls.find((t) => t.status === 'active')?.id ?? null
     step.value = 1
   }
-  const [shifts, persons, tpls] = await Promise.all([api.shifts(), api.persons(), api.templates()])
-  counts.value = { shifts: shifts.length, persons: persons.length, templates: tpls.length }
-  templates.value = tpls
-  chosen.value = tpls.find((t) => t.status === 'active')?.id ?? null
 }
 
 async function createOrg(): Promise<void> {
-  if (!auth.isAdmin) {
+  if (!isAdmin.value) {
     ElMessage.warning('仅管理员可创建台站与机房')
     return
   }
@@ -45,14 +54,13 @@ async function createOrg(): Promise<void> {
   if (hasOrg.value) {
     ElMessage.info('已有台站机房，跳过创建')
     step.value = 1
-    await load()
     return
   }
   const station = await api.createStation(form.value.station_name)
   await api.createRoom(station.id, form.value.room_name)
   ElMessage.success('台站与机房已创建')
+  hasOrg.value = true
   step.value = 1
-  await load()
 }
 
 async function applyTemplate(): Promise<void> {
@@ -88,18 +96,27 @@ onMounted(load)
         </el-form-item>
         <el-form-item>
           <el-button type="primary" @click="createOrg">创建并继续</el-button>
-          <el-button v-if="!auth.isAdmin" @click="step = 1">跳过（机房已存在）</el-button>
         </el-form-item>
       </el-form>
     </el-card>
 
-    <el-card v-if="step === 1">
+    <el-card v-if="step === 1 && isAdmin">
+      <el-alert type="success" :closable="false" show-icon title="台站与机房已就绪" />
+      <p style="margin: 16px 0">
+        班次、排班模板与人员配置由<b>机房主任</b>完成。请先在「人员管理」中创建主任账号，
+        由主任登录后继续第 2–4 步；或直接使用现有主任账号登录完成配置。
+      </p>
+      <el-button type="primary" @click="router.push('/admin/persons')">去创建主任账号</el-button>
+      <el-button @click="router.push('/roster')">查看排班日历</el-button>
+    </el-card>
+
+    <el-card v-if="step === 1 && isDirector">
       <p>当前班次定义：<b>{{ counts.shifts }}</b> 个。请先配置班次（名称、起止时间、每班人数）。</p>
       <el-button type="primary" @click="router.push('/admin/shifts')">去配置班次</el-button>
       <el-button @click="step = 2">已完成，下一步</el-button>
     </el-card>
 
-    <el-card v-if="step === 2">
+    <el-card v-if="step === 2 && isDirector">
       <p>
         人员：<b>{{ counts.persons }}</b> 人；模板：<b>{{ counts.templates }}</b> 个。
       </p>

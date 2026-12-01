@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_person
 from app.core.errors import not_found
-from app.core.scope import resolve_room
+from app.core.scope import resolve_room, resolve_room_or_first
 from app.db.session import get_session
 from app.models import DutyLog, DutyShift, Person
 from app.schemas.duty_log import DutyLogIn, DutyLogOut, DutyLogPatchIn
@@ -30,7 +30,7 @@ async def _to_out(db: AsyncSession, log: DutyLog) -> DutyLogOut:
 @router.get("/safe-days")
 async def get_safe_days(room_id: int | None = None, db: AsyncSession = Depends(get_session),
                         actor: Person = Depends(get_current_person)) -> dict:
-    rid = resolve_room(actor, room_id)
+    rid = await resolve_room_or_first(db, actor, room_id)
     if rid is None:
         return {"room_id": None, "safe_days": 0}
     return {"room_id": rid, "safe_days": await safe_days(db, rid)}
@@ -40,7 +40,7 @@ async def get_safe_days(room_id: int | None = None, db: AsyncSession = Depends(g
 async def list_logs(room_id: int | None = None, date_from: date | None = None, date_to: date | None = None,
                     db: AsyncSession = Depends(get_session),
                     actor: Person = Depends(get_current_person)) -> list[DutyLogOut]:
-    rid = resolve_room(actor, room_id)
+    rid = await resolve_room_or_first(db, actor, room_id)
     stmt = select(DutyLog).join(DutyShift, DutyShift.id == DutyLog.duty_shift_id)
     if rid is not None:
         stmt = stmt.where(DutyLog.room_id == rid)

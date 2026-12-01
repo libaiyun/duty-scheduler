@@ -29,7 +29,10 @@ onMounted(load)
     <el-row :gutter="12">
       <el-col :xs="24" :md="16">
         <el-card>
-          <div v-if="!data?.today_shifts.length" class="empty">今日暂无排班</div>
+          <div v-if="data && !data.room_id" class="empty">
+            当前为管理员账号，未绑定固定机房；机房值班请使用机房主任账号查看，或在排班日历中查看全部排班。
+          </div>
+          <div v-else-if="!data?.today_shifts.length" class="empty">今日暂无排班</div>
           <div v-for="item in data?.today_shifts" :key="item.duty_shift_id" class="shift-row">
             <el-tag effect="plain">{{ item.shift_name }}</el-tag>
             <span class="time">{{ item.start_time }} - {{ item.end_time }}</span>

@@ -16,6 +16,7 @@ const items = ref<RosterItem[]>([])
 const conflicts = ref<RosterItem[]>([])
 const loading = ref(false)
 const selected = ref<RosterItem | null>(null)
+const busy = ref(false)
 
 const myId = computed(() => auth.user?.id ?? 0)
 const weekDays = computed(() =>
@@ -64,6 +65,7 @@ function shiftEnded(item: RosterItem): boolean {
 }
 
 async function pick(item: RosterItem): Promise<void> {
+  if (busy.value) return
   if (shiftEnded(item)) {
     ElMessage.warning('班次已结束，不可发起换班')
     return
@@ -87,6 +89,7 @@ async function pick(item: RosterItem): Promise<void> {
     return
   }
   const mine = selected.value
+  busy.value = true
   try {
     await ElMessageBox.confirm(
       `将你的「${mine.duty_date} ${mine.shift_name}」与对方的「${item.duty_date} ${item.shift_name}」互换？`,
@@ -99,6 +102,8 @@ async function pick(item: RosterItem): Promise<void> {
     selected.value = null
   } catch (e) {
     if (e !== 'cancel') return
+  } finally {
+    busy.value = false
   }
 }
 

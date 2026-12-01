@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -6,10 +7,20 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.errors import AppError
 from app.models import (
     Coverage, DutyShift, LeaveRequest, LeaveRequestItem, Message, Person,
+    SubstituteRequest, SwapItem, SwapRequest,
 )
-from app.models.enums import CoverageStatus, DutyStatus, LeaveStatus
+from app.models.enums import (
+    CoverageStatus, DutyStatus, LeaveStatus, SubstituteStatus, SwapStatus,
+)
 
 ACTIVE_LEAVE = (LeaveStatus.pending, LeaveStatus.awaiting_coverage, LeaveStatus.approved)
+TZ = ZoneInfo("Asia/Shanghai")
+
+
+def _started(ds: DutyShift) -> bool:
+    now = datetime.now(TZ)
+    start = datetime.combine(ds.duty_date, ds.start_time, tzinfo=TZ)
+    return now >= start
 
 
 async def _blocked_shift_ids(db: AsyncSession, person_id: int) -> set[int]:
@@ -21,9 +32,26 @@ async def _blocked_shift_ids(db: AsyncSession, person_id: int) -> set[int]:
     return set((await db.execute(stmt)).scalars().all())
 
 
-def _skip_reason(ds: DutyShift, blocked: set[int]) -> str | None:
-    if ds.duty_date < date.today():
+async def _pending_change_shift_ids(db: AsyncSession) -> set[int]:
+    ids = set((await db.execute(
+        select(SubstituteRequest.duty_shift_id).where(SubstituteRequest.status == SubstituteStatus.pending)
+    )).scalars().all())
+    rows = (await db.execute(
+        select(SwapItem.initiator_shift_id, SwapItem.target_shift_id)
+        .join(SwapRequest, SwapRequest.id == SwapItem.swap_request_id)
+        .where(SwapRequest.status == SwapStatus.pending)
+    )).all()
+    for a, b in rows:
+        ids.add(a)
+        ids.add(b)
+    return ids
+
+
+def _skip_reason(ds: DutyShift, blocked: set[int], pending_changes: set[int]) -> str | None:
+    if _started(ds):
         return "已开始或已结束"
+    if ds.id in pending_changes:
+        return "已有待确认的换班/代班"
     if ds.status != DutyStatus.scheduled:
         return "已有生效中变更或请假"
     if ds.leave_request_id or ds.id in blocked:
@@ -35,6 +63,7 @@ def _skip_reason(ds: DutyShift, blocked: set[int]) -> str | None:
 
 async def leave_options(db: AsyncSession, person: Person, date_from: date, date_to: date):
     blocked = await _blocked_shift_ids(db, person.id)
+    pending_changes = await _pending_change_shift_ids(db)
     rows = (await db.execute(
         select(DutyShift).where(
             DutyShift.original_person_id == person.id,
@@ -43,7 +72,7 @@ async def leave_options(db: AsyncSession, person: Person, date_from: date, date_
     )).scalars().all()
     available, skipped = [], []
     for ds in rows:
-        reason = _skip_reason(ds, blocked)
+        reason = _skip_reason(ds, blocked, pending_changes)
         item = {"duty_shift_id": ds.id, "duty_date": ds.duty_date, "shift_name": ds.shift_name,
                 "start_time": ds.start_time.strftime("%H:%M"), "end_time": ds.end_time.strftime("%H:%M")}
         if reason:
@@ -56,6 +85,7 @@ async def leave_options(db: AsyncSession, person: Person, date_from: date, date_
 async def create_leave(db: AsyncSession, person: Person, leave_type: str, reason: str,
                        shift_ids: list[int] | None, date_from: date | None, date_to: date | None) -> LeaveRequest:
     blocked = await _blocked_shift_ids(db, person.id)
+    pending_changes = await _pending_change_shift_ids(db)
 
     if shift_ids is None:
         if date_from is None or date_to is None:
@@ -80,7 +110,7 @@ async def create_leave(db: AsyncSession, person: Person, leave_type: str, reason
     for ds in shifts:
         if ds.original_person_id != person.id:
             raise AppError("not_yours", "只能对本人班次请假", 403)
-        reason_msg = _skip_reason(ds, blocked)
+        reason_msg = _skip_reason(ds, blocked, pending_changes)
         if reason_msg:
             raise AppError("shift_unavailable", f"班次不可请假：{reason_msg}", 409)
 
@@ -104,7 +134,7 @@ async def rollback_unstarted(db: AsyncSession, leave: LeaveRequest) -> None:
     )).scalars().all()
     for item in items:
         ds = await db.get(DutyShift, item.duty_shift_id)
-        if ds is None or ds.duty_date < date.today():
+        if ds is None or _started(ds):
             continue
         coverages = (await db.execute(
             select(Coverage).where(Coverage.duty_shift_id == ds.id)

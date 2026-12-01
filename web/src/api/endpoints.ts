@@ -34,6 +34,7 @@ export const api = {
 
   coverageCandidates: (leaveId: number) =>
     http.get<ShiftCandidates[]>(`/leaves/${leaveId}/coverage-candidates`).then((r) => r.data),
+  myCoverages: () => http.get<CoverageOut[]>('/coverages/mine').then((r) => r.data),
   leaveCoverages: (leaveId: number) =>
     http.get<CoverageOut[]>(`/leaves/${leaveId}/coverages`).then((r) => r.data),
   batchAssign: (leaveId: number, assignments: { duty_shift_id: number; assignee_id: number }[]) =>

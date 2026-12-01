@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import require_roles
-from app.core.errors import not_found
+from app.core.errors import conflict, not_found
 from app.db.session import get_session
 from app.models import Person, Room, Station
 from app.models.enums import Role
@@ -21,6 +21,9 @@ async def list_stations(db: AsyncSession = Depends(get_session), _: Person = Dep
 
 @router.post("/stations", response_model=StationOut, status_code=201)
 async def create_station(body: StationIn, db: AsyncSession = Depends(get_session), _: Person = Depends(admin_only)):
+    exists = (await db.execute(select(Station).where(Station.name == body.name))).scalar_one_or_none()
+    if exists is not None:
+        raise conflict("台站名称已存在")
     st = Station(name=body.name)
     db.add(st)
     await db.commit()
@@ -38,6 +41,11 @@ async def list_rooms(db: AsyncSession = Depends(get_session), _: Person = Depend
 async def create_room(body: RoomIn, db: AsyncSession = Depends(get_session), _: Person = Depends(admin_only)):
     if await db.get(Station, body.station_id) is None:
         raise not_found("台站不存在")
+    dup = (await db.execute(
+        select(Room).where(Room.station_id == body.station_id, Room.name == body.name)
+    )).scalar_one_or_none()
+    if dup is not None:
+        raise conflict("该台站下已存在同名机房")
     room = Room(station_id=body.station_id, name=body.name)
     db.add(room)
     await db.commit()

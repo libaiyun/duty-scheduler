@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_person
 from app.core.errors import not_found
-from app.core.scope import ensure_room_access, resolve_room
+from app.core.scope import ensure_room_access, resolve_room_or_first
 from app.db.session import get_session
 from app.models import Person
 from app.models.enums import Role
@@ -18,7 +18,7 @@ async def get_monthly(room_id: int | None = None,
                       month: int = Query(ge=1, le=12),
                       db: AsyncSession = Depends(get_session),
                       actor: Person = Depends(get_current_person)) -> dict:
-    rid = resolve_room(actor, room_id)
+    rid = await resolve_room_or_first(db, actor, room_id)
     if rid is None:
         return {"year": year, "month": month, "columns": [], "rows": []}
     return await monthly(db, rid, year, month)

@@ -129,6 +129,12 @@ async def confirm(db: AsyncSession, cov: Coverage, actor: Person) -> None:
     )).scalars().all()
     for did in directors:
         await notify(db, did, "coverage_confirmed", "顶班已确认", f"班次 #{ds.id} 顶班已生效", "coverage", cov.id)
+    if leave.status == LeaveStatus.approved:
+        await notify(db, leave.person_id, "leave_approved", "请假已通过",
+                     f"你的请假（{leave.date_from} 至 {leave.date_to}）已由 {actor.name} 顶班，审批通过", "leave", leave.id)
+    else:
+        await notify(db, leave.person_id, "coverage_confirmed", "顶班已确认",
+                     f"班次 #{ds.id} 已由 {actor.name} 确认顶班", "coverage", cov.id)
     await db.flush()
 
 
