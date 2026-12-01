@@ -64,7 +64,12 @@ http.interceptors.response.use(
       tokens.clear()
       if (location.pathname !== '/login') location.href = '/login'
     }
-    const message = error.response?.data?.error?.message ?? '网络异常，请稍后重试'
+    const body = error.response?.data as any
+    const message =
+      body?.detail?.message ??
+      body?.error?.message ??
+      error.message ??
+      '网络异常，请稍后重试'
     ElMessage.error(message)
     return Promise.reject(error)
   },

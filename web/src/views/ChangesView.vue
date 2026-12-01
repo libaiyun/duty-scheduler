@@ -21,19 +21,22 @@ const otherSwaps = computed(() => swaps.value.filter((s) => s.target_id !== myId
 const pendingSubs = computed(() => substitutes.value.filter((s) => s.status === 'pending' && s.substitute_id === myId.value))
 const otherSubs = computed(() => substitutes.value.filter((s) => s.substitute_id !== myId.value))
 
+const TZ = '+08:00'
+
 async function load(): Promise<void> {
   swaps.value = await api.swaps()
   substitutes.value = await api.substitutes()
-  const from = dayjs().format('YYYY-MM-DD')
-  const to = dayjs().add(60, 'day').format('YYYY-MM-DD')
+  const now = dayjs(dayjs().format('YYYY-MM-DDTHH:mm:ss') + TZ)
+  const from = now.format('YYYY-MM-DD')
+  const to = now.add(60, 'day').format('YYYY-MM-DD')
   const all = await api.roster(from, to)
   myShifts.value = all.filter((r) => {
     if (r.actual_person_id !== myId.value) return false
     if (r.status !== 'scheduled' || r.mark !== 'none') return false
     if (r.duty_date < from) return false
     if (r.duty_date === from) {
-      const end = dayjs(r.duty_date + 'T' + r.end_time)
-      if (end.isValid() && dayjs().isAfter(end)) return false
+      const end = dayjs(r.duty_date + 'T' + r.end_time + TZ)
+      if (end.isValid() && now.isAfter(end)) return false
     }
     return true
   })

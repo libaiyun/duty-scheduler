@@ -55,15 +55,12 @@ function switchView(): void {
   load()
 }
 
+const TZ = '+08:00'
+
 function shiftEnded(item: RosterItem): boolean {
-  const now = dayjs()
-  if (item.duty_date < now.format('YYYY-MM-DD')) return true
-  if (item.duty_date === now.format('YYYY-MM-DD')) {
-    const end = dayjs(item.duty_date + 'T' + item.end_time)
-    if (!end.isValid()) return false
-    return now.isAfter(end)
-  }
-  return false
+  const now = dayjs(dayjs().format('YYYY-MM-DDTHH:mm:ss') + TZ)
+  const end = dayjs(item.duty_date + 'T' + item.end_time + TZ)
+  return now.isAfter(end)
 }
 
 async function pick(item: RosterItem): Promise<void> {
