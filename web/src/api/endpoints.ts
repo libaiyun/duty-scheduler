@@ -90,7 +90,7 @@ export const api = {
   stations: () => http.get<{ id: number; name: string; status: string }[]>('/stations').then((r) => r.data),
   createStation: (name: string) =>
     http.post<{ id: number; name: string }>('/stations', { name }).then((r) => r.data),
-  rooms: () => http.get<{ id: number; station_id: number; name: string }[]>('/rooms').then((r) => r.data),
+  rooms: () => http.get<{ id: number; station_id: number; name: string; status: string }[]>('/rooms').then((r) => r.data),
   createRoom: (stationId: number, name: string) =>
     http.post<{ id: number; station_id: number; name: string }>('/rooms', { station_id: stationId, name }).then((r) => r.data),
   createPerson: (payload: Record<string, unknown>) => http.post<PersonOut>('/persons', payload).then((r) => r.data),

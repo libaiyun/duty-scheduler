@@ -16,11 +16,23 @@ const roleLabel: Record<string, string> = {
 interface MenuItem { path: string; label: string; roles?: string[] }
 
 const menus = computed<MenuItem[]>(() => {
+  // admin：纯系统管理，不管业务
+  if (auth.isAdmin) {
+    return [
+      { path: '/admin/org', label: '台站机房管理' },
+      { path: '/admin/persons', label: '人员管理' },
+      { path: '/admin/audit', label: '操作日志' },
+      { path: '/admin/system', label: '系统管理' },
+      { path: '/admin/wizard', label: '初始化向导' },
+      { path: '/profile', label: '个人中心' },
+    ]
+  }
+
   const base: MenuItem[] = [
     { path: '/dashboard', label: '首页' },
     { path: '/roster', label: '排班日历' },
   ]
-  // 值机员和主任可发起请假；admin/检修班不显示此菜单
+  // 值机员和主任可发起请假；检修班不显示此菜单
   if (auth.user?.role === 'operator' || auth.isDirector) {
     base.push({ path: '/leaves', label: '我的请假' })
   }
@@ -30,20 +42,14 @@ const menus = computed<MenuItem[]>(() => {
     { path: '/attendance', label: '考勤统计' },
     { path: '/messages', label: '消息中心' },
   )
-  // 审批与顶班：主任和管理员都有
-  if (auth.canManage) base.push({ path: '/approval', label: '审批与顶班' })
-  if (auth.canManage) {
+  if (auth.isDirector) base.push({ path: '/approval', label: '审批与顶班' })
+  if (auth.isDirector) {
     base.push({ path: '/admin/persons', label: '人员管理' })
     base.push({ path: '/admin/audit', label: '操作日志' })
-  }
-  // 班次配置/排班模板：仅主任
-  if (auth.isDirector) {
     base.push({ path: '/admin/shifts', label: '班次配置' })
     base.push({ path: '/admin/templates', label: '排班模板' })
+    base.push({ path: '/admin/wizard', label: '初始化向导' })
   }
-  // 系统管理：仅管理员
-  if (auth.isAdmin) base.push({ path: '/admin/system', label: '系统管理' })
-  if (auth.canManage) base.push({ path: '/admin/wizard', label: '初始化向导' })
   base.push({ path: '/profile', label: '个人中心' })
   return base
 })

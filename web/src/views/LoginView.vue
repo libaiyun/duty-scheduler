@@ -15,7 +15,9 @@ async function submit(): Promise<void> {
   loading.value = true
   try {
     await auth.login(form.username, form.password)
-    await router.replace((route.query.redirect as string) || '/dashboard')
+    const role = auth.user?.role ?? 'operator'
+    const defaultPath = role === 'admin' ? '/admin/org' : '/dashboard'
+    await router.replace((route.query.redirect as string) || defaultPath)
   } finally {
     loading.value = false
   }

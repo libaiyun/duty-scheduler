@@ -9,15 +9,16 @@ const routes = [
     component: () => import('@/layouts/AppLayout.vue'),
     children: [
       { path: '', redirect: '/dashboard' },
-      { path: 'dashboard', name: 'dashboard', component: () => import('@/views/DashboardView.vue'), meta: { title: '首页' } },
-      { path: 'roster', name: 'roster', component: () => import('@/views/RosterView.vue'), meta: { title: '排班日历' } },
-      { path: 'leaves', name: 'leaves', component: () => import('@/views/LeavesView.vue'), meta: { title: '我的请假' } },
-      { path: 'approval', name: 'approval', component: () => import('@/views/ApprovalView.vue'), meta: { title: '审批与顶班', roles: ['director', 'admin'] } },
-      { path: 'changes', name: 'changes', component: () => import('@/views/ChangesView.vue'), meta: { title: '变更中心' } },
-      { path: 'logs', name: 'logs', component: () => import('@/views/DutyLogsView.vue'), meta: { title: '值班日志' } },
-      { path: 'attendance', name: 'attendance', component: () => import('@/views/AttendanceView.vue'), meta: { title: '考勤统计' } },
-      { path: 'messages', name: 'messages', component: () => import('@/views/MessagesView.vue'), meta: { title: '消息中心' } },
+      { path: 'dashboard', name: 'dashboard', component: () => import('@/views/DashboardView.vue'), meta: { title: '首页', roles: ['operator', 'maintenance', 'director'] } },
+      { path: 'roster', name: 'roster', component: () => import('@/views/RosterView.vue'), meta: { title: '排班日历', roles: ['operator', 'maintenance', 'director'] } },
+      { path: 'leaves', name: 'leaves', component: () => import('@/views/LeavesView.vue'), meta: { title: '我的请假', roles: ['operator', 'director'] } },
+      { path: 'approval', name: 'approval', component: () => import('@/views/ApprovalView.vue'), meta: { title: '审批与顶班', roles: ['director'] } },
+      { path: 'changes', name: 'changes', component: () => import('@/views/ChangesView.vue'), meta: { title: '变更中心', roles: ['operator', 'maintenance', 'director'] } },
+      { path: 'logs', name: 'logs', component: () => import('@/views/DutyLogsView.vue'), meta: { title: '值班日志', roles: ['operator', 'maintenance', 'director'] } },
+      { path: 'attendance', name: 'attendance', component: () => import('@/views/AttendanceView.vue'), meta: { title: '考勤统计', roles: ['operator', 'maintenance', 'director'] } },
+      { path: 'messages', name: 'messages', component: () => import('@/views/MessagesView.vue'), meta: { title: '消息中心', roles: ['operator', 'maintenance', 'director'] } },
       { path: 'profile', name: 'profile', component: () => import('@/views/ProfileView.vue'), meta: { title: '个人中心' } },
+      { path: 'admin/org', name: 'admin-org', component: () => import('@/views/admin/OrgView.vue'), meta: { title: '台站机房管理', roles: ['admin'] } },
       { path: 'admin/persons', name: 'admin-persons', component: () => import('@/views/admin/PersonsView.vue'), meta: { title: '人员管理', roles: ['director', 'admin'] } },
       { path: 'admin/shifts', name: 'admin-shifts', component: () => import('@/views/admin/ShiftsView.vue'), meta: { title: '班次配置', roles: ['director'] } },
       { path: 'admin/templates', name: 'admin-templates', component: () => import('@/views/admin/TemplatesView.vue'), meta: { title: '排班模板', roles: ['director'] } },
@@ -30,14 +31,26 @@ const routes = [
 
 const router = createRouter({ history: createWebHistory(), routes })
 
+/** admin 登录后的默认首页 */
+const ADMIN_HOME = '/admin/org'
+
+function defaultHome(role: string): string {
+  return role === 'admin' ? ADMIN_HOME : '/dashboard'
+}
+
 router.beforeEach((to) => {
   if (to.meta.public) return true
   if (!tokens.access) return { path: '/login', query: { redirect: to.fullPath } }
+
+  const token = tokens.access
+  const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
+
+  // 根路径按角色分流
+  if (to.path === '/') return { path: defaultHome(payload.role) }
+
   const roles = to.meta.roles as string[] | undefined
-  if (roles) {
-    const token = tokens.access
-    const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
-    if (!roles.includes(payload.role)) return { path: '/dashboard' }
+  if (roles && !roles.includes(payload.role)) {
+    return { path: defaultHome(payload.role) }
   }
   return true
 })
