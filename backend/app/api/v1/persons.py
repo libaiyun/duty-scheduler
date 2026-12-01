@@ -34,6 +34,8 @@ async def create_person(body: PersonCreateIn, db: AsyncSession = Depends(get_ses
         body.room_id = actor.room_id
         if body.role == Role.admin:
             raise forbidden("主任不能创建系统管理员")
+    if body.role == Role.admin:
+        raise forbidden("不能创建系统管理员账号")
     if body.room_id is None and body.role != Role.admin:
         raise AppError("room_required", "非管理员必须指定机房", 400)
     if (await db.execute(select(Person).where(Person.username == body.username))).scalar_one_or_none():
@@ -59,6 +61,10 @@ async def update_person(person_id: int, body: PersonUpdateIn, db: AsyncSession =
             raise forbidden("主任不能设系统管理员")
         if body.room_id is not None and body.room_id != p.room_id:
             raise forbidden("主任不能变更人员机房")
+    if p.role == Role.admin and body.role is not None and body.role != Role.admin:
+        raise forbidden("系统管理员账号角色不可变更")
+    if body.role == Role.admin and p.role != Role.admin:
+        raise forbidden("不能将其他账号提升为系统管理员")
     if actor.id == p.id and body.role is not None and body.role != p.role:
         raise forbidden("不能修改自己的角色")
 
@@ -110,6 +116,8 @@ async def disable_person(person_id: int, db: AsyncSession = Depends(get_session)
         ensure_room_access(actor, p.room_id)
     if actor.id == p.id:
         raise forbidden("不能停用自己")
+    if p.role == Role.admin:
+        raise forbidden("系统管理员账号不能被停用")
     from datetime import date as _date
     from sqlalchemy import select as _select
     from app.models import DutyShift as _DutyShift

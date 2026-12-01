@@ -35,20 +35,20 @@ const roleLabels: Record<string, string> = {
   operator: '值机员',
   maintenance: '检修班',
 }
-const roleOptions = computed(() =>
-  isAdmin.value
-    ? [
-        { value: 'operator', label: '值机员' },
-        { value: 'maintenance', label: '检修班' },
-        { value: 'director', label: '机房主任' },
-        { value: 'admin', label: '系统管理员' },
-      ]
-    : [
-        { value: 'operator', label: '值机员' },
-        { value: 'maintenance', label: '检修班' },
-        { value: 'director', label: '机房主任' },
-      ],
-)
+const roleOptions = computed(() => {
+  const opts = [
+    { value: 'operator', label: '值机员' },
+    { value: 'maintenance', label: '检修班' },
+    { value: 'director', label: '机房主任' },
+  ]
+  // 仅当编辑的目标本身就是系统管理员时，才显示该选项（且禁用）
+  if (editing.value?.role === 'admin') {
+    opts.push({ value: 'admin', label: '系统管理员' })
+  }
+  return opts
+})
+
+const isEditingAdmin = computed(() => editing.value?.role === 'admin')
 
 const formRooms = computed(() =>
   form.value.station_id === null ? rooms.value : rooms.value.filter((r) => r.station_id === form.value.station_id),
@@ -198,9 +198,12 @@ onMounted(load)
       <el-table-column label="操作" width="150" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
-          <el-button link :type="row.status === 'active' ? 'danger' : 'success'" size="small" @click="toggle(row)">
+          <el-button v-if="row.role !== 'admin'" link :type="row.status === 'active' ? 'danger' : 'success'" size="small" @click="toggle(row)">
             {{ row.status === 'active' ? '停用' : '启用' }}
           </el-button>
+          <el-tooltip v-else content="系统管理员账号不可停用">
+            <span style="color: #909399; font-size: 12px">不可停用</span>
+          </el-tooltip>
         </template>
       </el-table-column>
     </el-table>
@@ -211,7 +214,7 @@ onMounted(load)
           <el-input v-model="form.name" placeholder="请输入姓名" />
         </el-form-item>
         <el-form-item label="角色">
-          <el-select v-model="form.role" style="width: 100%" :disabled="editing?.id === auth.user?.id">
+          <el-select v-model="form.role" style="width: 100%" :disabled="isEditingAdmin">
             <el-option v-for="o in roleOptions" :key="o.value" :value="o.value" :label="o.label" />
           </el-select>
         </el-form-item>
