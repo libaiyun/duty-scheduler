@@ -28,21 +28,35 @@ export interface ShiftOut {
   status: string
 }
 
-export interface SlotOut {
-  day_index: number
+export interface PersonGroupIn {
+  persons: number[]
+}
+
+export interface ShiftSequenceIn {
   shift_def_id: number
-  person_id: number
-  slot_index: number
+  sequence: PersonGroupIn[]
+}
+
+export interface TemplateIn {
+  effective_from: string
+  shifts: ShiftSequenceIn[]
+}
+
+export interface ShiftSequenceOut {
+  shift_def_id: number
+  cycle_length: number
+  groups: number[][]  // [[pid, pid], [pid, pid], ...]
 }
 
 export interface TemplateOut {
   id: number
   room_id: number
   version: number
-  cycle_days: number
+  cycle_days: number  // LCM 自动计算
   effective_from: string
   status: string
-  slots: SlotOut[]
+  created_by: number | null
+  shifts: ShiftSequenceOut[]
 }
 
 export interface RosterItem {

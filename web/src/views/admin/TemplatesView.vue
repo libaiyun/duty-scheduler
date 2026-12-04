@@ -6,19 +6,20 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { api } from '@/api/endpoints'
 import type { PersonOut, ShiftOut, TemplateOut } from '@/api/types'
 
-type GridRow = { day_index: number; shift_def_id: number; slot_index: number; person_id: number | null }
+/** UI 内部结构：每个班次一行，每组是一个人员数组 */
+type Group = number[]  // person_id 数组，长度 = shift.required_count
+type ShiftRow = { shift_def_id: number; groups: Group[] }
 
 const templates = ref<TemplateOut[]>([])
 const shifts = ref<ShiftOut[]>([])
 const persons = ref<PersonOut[]>([])
 
 const dialog = ref(false)
+const activeTab = ref<'config' | 'preview'>('config')
 const mode = ref<'create' | 'copy'>('create')
 const sourceLabel = ref('')
-const cycleDays = ref(3)
 const effectiveFrom = ref(dayjs().format('YYYY-MM-DD'))
-const grid = ref<GridRow[]>([])
-const orders = ref<Record<number, number[]>>({})
+const rows = ref<ShiftRow[]>([])
 
 const shiftMap = computed<Record<number, ShiftOut>>(() =>
   Object.fromEntries(shifts.value.map((s) => [s.id, s])),
@@ -27,243 +28,191 @@ const personMap = computed<Record<number, string>>(() =>
   Object.fromEntries(persons.value.map((p) => [p.id, p.name])),
 )
 
-const activeShifts = computed(() =>
-  shifts.value
-    .filter((s) => s.status === 'active')
-    .sort((a, b) => (a.start_time < b.start_time ? -1 : 1)),
-)
-
-const latestId = computed<number | null>(() => {
-  const candidates = templates.value.filter((t) => t.status === 'active').sort((a, b) => b.version - a.version)
-  return candidates[0]?.id ?? null
+/** 系统自动计算的 LCM */
+const cycleDays = computed<number>(() => {
+  const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b))
+  const lcm = (a: number, b: number): number => (a * b) / gcd(a, b)
+  if (!rows.value.length) return 0
+  const lens = rows.value.map((r) => Math.max(1, r.groups.length))
+  let acc = lens[0]
+  for (const l of lens.slice(1)) acc = lcm(acc, l)
+  return acc
 })
 
-const days = computed(() => Array.from({ length: cycleDays.value }, (_, i) => i + 1))
+/** 预览：LCM 天展开后的 [ { date, weekday, shifts: [ [names...], ... ] } ] */
+const weekCN = ['日', '一', '二', '三', '四', '五', '六']
+const previewRows = computed(() => {
+  if (!rows.value.length || !cycleDays.value || !effectiveFrom.value) return []
+  const start = dayjs(effectiveFrom.value)
+  const out: { date: string; weekday: string; cells: string[][] }[] = []
+  for (let d = 0; d < cycleDays.value; d++) {
+    const date = start.add(d, 'day')
+    const cells: string[][] = rows.value.map((r) => {
+      const shiftLen = r.groups.length
+      const seqIdx = shiftLen > 0 ? d % shiftLen : 0
+      const grp = r.groups[seqIdx] ?? []
+      return grp.map((pid) => personMap.value[pid] ?? '未选')
+    })
+    out.push({
+      date: date.format('YYYY-MM-DD'),
+      weekday: weekCN[date.day()],
+      cells,
+    })
+  }
+  return out
+})
+
+/** 班次的显示顺序（按开始时间） */
+const orderedRows = computed(() =>
+  [...rows.value].sort((a, b) => {
+    const sa = shiftMap.value[a.shift_def_id]
+    const sb = shiftMap.value[b.shift_def_id]
+    if (!sa || !sb) return 0
+    return sa.start_time < sb.start_time ? -1 : 1
+  }),
+)
 
 function fmtTime(s: ShiftOut): string {
   return `${s.start_time.slice(0, 5)}-${s.end_time <= s.start_time ? '次日' : ''}${s.end_time.slice(0, 5)}`
 }
 
-/** 某天某班次的岗位行，按岗位序号排序 */
-function cell(day: number, shiftId: number): GridRow[] {
-  return grid.value
-    .filter((r) => r.day_index === day && r.shift_def_id === shiftId)
-    .sort((a, b) => a.slot_index - b.slot_index)
-}
-
-function grouped(t: TemplateOut) {
-  const byDay = new Map<number, Map<number, number[]>>()
-  for (const s of t.slots) {
-    if (!byDay.has(s.day_index)) byDay.set(s.day_index, new Map())
-    const byShift = byDay.get(s.day_index)!
-    if (!byShift.has(s.shift_def_id)) byShift.set(s.shift_def_id, [])
-    byShift.get(s.shift_def_id)!.push(s.person_id)
-  }
-  return [...byDay.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([day, byShift]) => ({
-      day,
-      items: [...byShift.entries()]
-        .sort((a, b) => {
-          const sa = shiftMap.value[a[0]]?.start_time ?? ''
-          const sb = shiftMap.value[b[0]]?.start_time ?? ''
-          return sa < sb ? -1 : 1
-        })
-        .map(([shiftId, pids]) => ({
-          shiftName: shiftMap.value[shiftId]?.name ?? `班次${shiftId}`,
-          time: shiftMap.value[shiftId] ? fmtTime(shiftMap.value[shiftId]) : '',
-          names: pids.map((id) => personMap.value[id] ?? `人员${id}`),
-        })),
-    }))
+/** 把后端 TemplateOut 转成前端 rows */
+function tplToRows(tpl: TemplateOut): ShiftRow[] {
+  return tpl.shifts.map((s) => ({
+    shift_def_id: s.shift_def_id,
+    groups: s.groups.map((g) => [...g]),
+  }))
 }
 
 async function load(): Promise<void> {
   const [tpls, sh, ps] = await Promise.all([api.templates(), api.shifts(), api.persons()])
   templates.value = tpls
-  shifts.value = sh
+  shifts.value = sh.filter((s) => s.status === 'active').sort((a, b) => (a.start_time < b.start_time ? -1 : 1))
   persons.value = ps.filter((p) => p.status === 'active' && p.role !== 'admin')
-}
-
-function buildGrid(dayCount: number, copied?: TemplateOut): { rows: GridRow[]; dropped: number } {
-  const usable = activeShifts.value
-  const rows: GridRow[] = []
-  for (let d = 1; d <= dayCount; d++) {
-    for (const sh of usable) {
-      for (let k = 0; k < sh.required_count; k++) {
-        const prev = copied?.slots.find(
-          (x) => x.day_index === d && x.shift_def_id === sh.id && x.slot_index === k,
-        )
-        rows.push({ day_index: d, shift_def_id: sh.id, slot_index: k, person_id: prev?.person_id ?? null })
-      }
-    }
-  }
-  let dropped = 0
-  if (copied) {
-    dropped = copied.slots.filter((s) => !usable.some((u) => u.id === s.shift_def_id)).length
-  }
-  return { rows, dropped }
-}
-
-/** 从已有模板推断每个班次的人员顺序（按天、岗位出现顺序去重） */
-function ordersFromTemplate(t: TemplateOut): Record<number, number[]> {
-  const res: Record<number, number[]> = {}
-  for (const sh of activeShifts.value) {
-    const seq: number[] = []
-    for (let d = 1; d <= t.cycle_days; d++) {
-      const slots = t.slots
-        .filter((s) => s.day_index === d && s.shift_def_id === sh.id)
-        .sort((a, b) => a.slot_index - b.slot_index)
-      for (const s of slots) {
-        if (!seq.includes(s.person_id)) seq.push(s.person_id)
-      }
-    }
-    res[sh.id] = seq
-  }
-  return res
-}
-
-function resetOrders(): void {
-  const o: Record<number, number[]> = {}
-  for (const sh of activeShifts.value) o[sh.id] = []
-  orders.value = o
 }
 
 function openCreate(): void {
   mode.value = 'create'
   sourceLabel.value = ''
-  cycleDays.value = 3
+  activeTab.value = 'config'
   effectiveFrom.value = dayjs().format('YYYY-MM-DD')
-  grid.value = buildGrid(3).rows
-  resetOrders()
+  rows.value = shifts.value.map((s) => ({
+    shift_def_id: s.id,
+    groups: [Array(s.required_count).fill(0)],  // 一组，每人占位 0
+  }))
   dialog.value = true
 }
 
 function openCopy(t: TemplateOut): void {
   mode.value = 'copy'
   sourceLabel.value = `基于 v${t.version}`
-  cycleDays.value = t.cycle_days
+  activeTab.value = 'config'
   effectiveFrom.value = dayjs().format('YYYY-MM-DD')
-  const { rows, dropped } = buildGrid(t.cycle_days, t)
-  grid.value = rows
-  orders.value = ordersFromTemplate(t)
+  // 用源版本的 shifts，如果源版本有已停用的 shift，按 shift_def_id 合并
+  const src = tplToRows(t)
+  const srcMap = new Map(src.map((r) => [r.shift_def_id, r]))
+  rows.value = shifts.value.map((s) => {
+    const prev = srcMap.get(s.id)
+    if (prev) return { shift_def_id: s.id, groups: prev.groups.map((g) => [...g]) }
+    return { shift_def_id: s.id, groups: [Array(s.required_count).fill(0)] }
+  })
   dialog.value = true
-  if (dropped) {
-    ElMessage.warning(`原版本中有 ${dropped} 个岗位引用了已停用班次，已从新版本中移除`)
+}
+
+function addGroup(row: ShiftRow): void {
+  const shift = shiftMap.value[row.shift_def_id]
+  if (!shift) return
+  row.groups.push(Array(shift.required_count).fill(0))
+}
+
+function removeGroup(row: ShiftRow, idx: number): void {
+  row.groups.splice(idx, 1)
+  if (row.groups.length === 0) {
+    // 至少保留一组
+    const shift = shiftMap.value[row.shift_def_id]
+    if (shift) row.groups.push(Array(shift.required_count).fill(0))
   }
 }
 
-watch(cycleDays, (d) => {
-  if (!dialog.value) return
-  const prev = grid.value
-  grid.value = buildGrid(d).rows.map((r) => {
-    const old = prev.find(
-      (p) => p.day_index === r.day_index && p.shift_def_id === r.shift_def_id && p.slot_index === r.slot_index,
-    )
-    return { ...r, person_id: old?.person_id ?? null }
-  })
-})
+function personName(pid: number): string {
+  if (!pid) return '未选'
+  return personMap.value[pid] ?? `#${pid}`
+}
 
-/** 按班次分别轮转：每个班次用它自己的人员顺序，逐天取 required_count 人 */
-function rotateFill(): void {
-  const missing = activeShifts.value.find((sh) => (orders.value[sh.id] ?? []).length < sh.required_count)
-  if (missing) {
-    ElMessage.warning(
-      `请为「${missing.name}」设置至少 ${missing.required_count} 个人员顺序（当前 ${
-        (orders.value[missing.id] ?? []).length
-      } 个）`,
-    )
-    return
-  }
-  for (const sh of activeShifts.value) {
-    const seq = orders.value[sh.id] ?? []
-    const n = sh.required_count
-    for (let d = 1; d <= cycleDays.value; d++) {
-      const start = ((d - 1) * n) % seq.length
-      for (let k = 0; k < n; k++) {
-        const row = grid.value.find(
-          (r) => r.day_index === d && r.shift_def_id === sh.id && r.slot_index === k,
-        )
-        if (row) row.person_id = seq[(start + k) % seq.length]
+function groupFilled(group: Group): boolean {
+  return group.every((p) => p !== 0 && p !== null && p !== undefined)
+}
+
+function allFilled(): string | null {
+  for (const r of rows.value) {
+    for (const g of r.groups) {
+      if (!groupFilled(g)) {
+        const sh = shiftMap.value[r.shift_def_id]
+        return `班次「${sh?.name ?? ''}」有岗位未选择人员`
       }
     }
   }
-  ElMessage.success('已按各班次人员顺序轮转填充')
+  return null
 }
 
-function copyFirstDay(): void {
-  for (let d = 2; d <= cycleDays.value; d++) {
-    for (const r of grid.value.filter((x) => x.day_index === d)) {
-      const src = grid.value.find(
-        (x) => x.day_index === 1 && x.shift_def_id === r.shift_def_id && x.slot_index === r.slot_index,
-      )
-      if (src) r.person_id = src.person_id
-    }
-  }
-  ElMessage.success('已将第 1 天配置复制到全部天数')
-}
-
-function clearAll(): void {
-  for (const r of grid.value) r.person_id = null
-  ElMessage.success('已清空')
-}
-
-function submit(): void {
-  if (!grid.value.length) {
-    ElMessage.warning('当前没有可用的启用班次，请先在「班次配置」中启用班次')
-    return
-  }
-  const missing = grid.value.find((r) => !r.person_id)
+async function submit(): Promise<void> {
+  const missing = allFilled()
   if (missing) {
-    const sh = shiftMap.value[missing.shift_def_id]
-    ElMessage.warning(
-      `请为所有岗位选择人员：第 ${missing.day_index} 天 ${sh?.name ?? ''}${
-        sh && sh.required_count > 1 ? ` 岗位${missing.slot_index + 1}` : ''
-      }`,
-    )
+    ElMessage.warning(missing)
     return
   }
-  ElMessageBox.confirm(
-    `将创建 v${(templates.value[0]?.version ?? 0) + 1} 版本（${cycleDays.value} 天循环，${grid.value.length} 个岗位，生效日 ${effectiveFrom.value}）。创建后需点击「按此模板重排」才会更新排班日历。`,
-    '确认创建',
-    { confirmButtonText: '创建', cancelButtonText: '取消' },
-  )
-    .then(async () => {
-      await api.createTemplate({
-        cycle_days: cycleDays.value,
-        effective_from: effectiveFrom.value,
-        slots: grid.value.map(({ day_index, shift_def_id, person_id, slot_index }) => ({
-          day_index,
-          shift_def_id,
-          person_id,
-          slot_index,
-        })),
-      })
-      ElMessage.success('新版本已创建，点击「按此模板重排」即可生效')
-      dialog.value = false
-      await load()
-    })
-    .catch(() => undefined)
+  const payload = {
+    effective_from: effectiveFrom.value,
+    shifts: rows.value.map((r) => ({
+      shift_def_id: r.shift_def_id,
+      sequence: r.groups.map((g) => ({ persons: g })),
+    })),
+  }
+  try {
+    await api.createTemplate(payload)
+  } catch {
+    return  // 错误已由 axios 拦截器显示
+  }
+  ElMessageBox.alert(
+    `新版本已创建。
+· 系统计算的循环周期：**${cycleDays.value} 天**（各班次序列长度的最小公倍数）
+· 生效日期：${effectiveFrom.value}
+· 点击「按此模板重排」后才会更新排班日历`,
+    `创建成功 · v${(templates.value[0]?.version ?? 0) + 1}`,
+    { type: 'success', confirmButtonText: '知道了', dangerouslyUseHTMLString: true },
+  ).then(() => {
+    dialog.value = false
+    load()
+  })
 }
 
 async function apply(t: TemplateOut): Promise<void> {
-  const res = await api.applyTemplate(t.id)
-  if (res.conflict_count > 0) {
-    ElMessage.warning(`重排完成，但有 ${res.conflict_count} 个班次与请假/换班等冲突被跳过，请到排班日历核对`)
-  } else {
-    ElMessage.success(`已按 v${t.version} 重排未来 90 天排班，无冲突`)
+  try {
+    const res = await api.applyTemplate(t.id)
+    if (res.conflict_count > 0) {
+      ElMessage.warning(`重排完成：共 ${res.conflict_count} 个班次与请假/换班/代班冲突被跳过，请核对排班日历`)
+    } else {
+      ElMessage.success(`已按 v${t.version} 重排未来 90 天排班，无冲突`)
+    }
+  } catch {
+    // axios 拦截器已处理
   }
 }
 
 async function disable(t: TemplateOut): Promise<void> {
-  await api.disableTemplate(t.id)
-  ElMessage.success(`已停用 v${t.version}`)
-  await load()
+  try {
+    await api.disableTemplate(t.id)
+    ElMessage.success(`已停用 v${t.version}`)
+    await load()
+  } catch {}
 }
 
 async function enable(t: TemplateOut): Promise<void> {
-  await api.enableTemplate(t.id)
-  ElMessage.success(`已启用 v${t.version}`)
-  await load()
+  try {
+    await api.enableTemplate(t.id)
+    ElMessage.success(`已启用 v${t.version}`)
+    await load()
+  } catch {}
 }
 
 async function remove(t: TemplateOut): Promise<void> {
@@ -280,9 +229,18 @@ async function remove(t: TemplateOut): Promise<void> {
     await api.deleteTemplate(t.id)
     ElMessage.success('已删除')
     await load()
-  } catch {
-    // 409 等错误由拦截器统一提示
-  }
+  } catch {}
+}
+
+/** 后端版本展示用：把 groups 展平成可读序列 */
+function readableSequence(t: TemplateOut): string {
+  return t.shifts
+    .map((s) => {
+      const sh = shiftMap.value[s.shift_def_id]
+      const names = s.groups.map((g) => g.map((p) => personMap.value[p] ?? `#${p}`).join('/'))
+      return `${sh?.name ?? `班次${s.shift_def_id}`}(${s.cycle_length}): ${names.join(' → ')}`
+    })
+    .join('；')
 }
 
 onMounted(load)
@@ -301,11 +259,11 @@ onMounted(load)
       <div class="head">
         <div class="meta">
           <span class="ver">v{{ t.version }}</span>
-          <el-tag v-if="t.id === latestId" size="small" effect="dark">最新版本</el-tag>
+          <el-tag v-if="t.status === 'active'" type="success" size="small" effect="dark">最新版本</el-tag>
           <el-tag :type="t.status === 'active' ? 'success' : 'info'" size="small">
             {{ t.status === 'active' ? '启用中' : '已停用' }}
           </el-tag>
-          <span class="dim">{{ t.cycle_days }} 天循环 · 生效 {{ t.effective_from }}</span>
+          <span class="dim">循环周期 {{ t.cycle_days }} 天 · 生效 {{ t.effective_from }}</span>
         </div>
         <div class="ops">
           <el-button v-if="t.status === 'active'" size="small" type="primary" @click="apply(t)">按此模板重排</el-button>
@@ -316,85 +274,121 @@ onMounted(load)
         </div>
       </div>
 
-      <div class="grid">
-        <div v-for="d in grouped(t)" :key="d.day" class="day-row">
-          <span class="day-label">第{{ d.day }}天</span>
-          <span v-for="(it, i) in d.items" :key="i" class="shift-chip">
-            <em>{{ it.shiftName }}</em>
-            <span class="time">{{ it.time }}</span>
-            <strong>{{ it.names.join('、') }}</strong>
-          </span>
+      <!-- 只读展示：每个班次的序列 -->
+      <div class="shift-cards">
+        <div v-for="s in t.shifts" :key="s.shift_def_id" class="shift-card">
+          <div class="shift-label">
+            <span class="color-dot" :style="{ background: shiftMap[s.shift_def_id]?.color ?? '#409eff' }" />
+            {{ shiftMap[s.shift_def_id]?.name ?? `班次${s.shift_def_id}` }}
+            <span class="dim">({{ fmtTime(shiftMap[s.shift_def_id]) }} · {{ s.cycle_length }}组循环)</span>
+          </div>
+          <div class="seq-flow">
+            <span
+              v-for="(g, gi) in s.groups"
+              :key="gi"
+              class="seq-node"
+              :class="{ filled: groupFilled(g) }"
+            >
+              <span v-for="(pid, pi) in g" :key="pi" class="name-chip">
+                {{ personName(pid) }}
+                <span v-if="pi < g.length - 1">/</span>
+              </span>
+              <span v-if="gi < s.groups.length - 1" class="arrow">→</span>
+            </span>
+          </div>
         </div>
       </div>
     </el-card>
 
+    <!-- 新建 / 另存为 对话框 -->
     <el-dialog
       v-model="dialog"
-      :title="mode === 'create' ? '新建模板版本' : `另存为新版本${sourceLabel ? ' · ' + sourceLabel : ''}`"
-      width="820px"
-      top="4vh"
+      :title="mode === 'create' ? '新建模板版本' : `另存为新版本 ${sourceLabel ? '· ' + sourceLabel : ''}`"
+      width="960px"
+      top="3vh"
     >
-      <el-form label-width="90px" inline>
-        <el-form-item label="循环天数">
-          <el-input-number v-model="cycleDays" :min="1" :max="60" />
-        </el-form-item>
-        <el-form-item label="生效日期">
-          <el-date-picker v-model="effectiveFrom" type="date" value-format="YYYY-MM-DD" />
-        </el-form-item>
-      </el-form>
+      <el-tabs v-model="activeTab" class="dialog-tabs">
+        <el-tab-pane label="序列配置" name="config">
+          <el-form label-width="90px" inline>
+            <el-form-item label="生效日期">
+              <el-date-picker v-model="effectiveFrom" type="date" value-format="YYYY-MM-DD" />
+            </el-form-item>
+            <el-form-item label="循环周期">
+              <el-tag type="info" effect="plain">LCM {{ cycleDays || '自动计算' }} 天</el-tag>
+              <span class="dim" style="margin-left: 8px">（系统自动计算）</span>
+            </el-form-item>
+          </el-form>
 
-      <div class="rotate-box">
-        <div class="rotate-title">
-          轮转填充
-          <span class="dim">为每个班次选定人员顺序，按天轮流值班（第 1 天取前 N 人，第 2 天顺延）</span>
-        </div>
-        <div v-for="sh in activeShifts" :key="sh.id" class="rotate-row">
-          <span class="rotate-shift">{{ sh.name }}<span class="dim">（每班 {{ sh.required_count }} 人）</span></span>
-          <el-select
-            v-model="orders[sh.id]"
-            multiple
-            collapse-tags
-            collapse-tags-tooltip
-            size="small"
-            placeholder="按顺序选择人员"
-            style="flex: 1"
-          >
-            <el-option v-for="p in persons" :key="p.id" :label="p.name" :value="p.id" />
-          </el-select>
-        </div>
-        <div class="rotate-actions">
-          <el-button size="small" type="primary" plain @click="rotateFill">按班次轮转填充</el-button>
-          <el-button size="small" @click="copyFirstDay">第 1 天复制到全部</el-button>
-          <el-button size="small" @click="clearAll">清空</el-button>
-        </div>
-      </div>
+          <div class="shift-edit-list">
+            <div v-for="r in rows" :key="r.shift_def_id" class="shift-edit-card">
+              <div class="shift-head">
+                <span class="color-dot" :style="{ background: shiftMap[r.shift_def_id]?.color ?? '#409eff' }" />
+                <strong>{{ shiftMap[r.shift_def_id]?.name }}</strong>
+                <span class="dim">{{ fmtTime(shiftMap[r.shift_def_id]) }} · 每班次 {{ shiftMap[r.shift_def_id]?.required_count }} 人</span>
+              </div>
 
-      <el-table :data="days" size="small" max-height="62vh" border>
-        <el-table-column label="天" width="64" fixed>
-          <template #default="{ row: day }">
-            <span class="day-cell">第{{ day }}天</span>
-          </template>
-        </el-table-column>
-        <el-table-column v-for="sh in activeShifts" :key="sh.id" :label="`${sh.name} ${fmtTime(sh)}`" min-width="240">
-          <template #default="{ row: day }">
-            <div class="cell">
-              <el-select
-                v-for="r in cell(day, sh.id)"
-                :key="r.slot_index"
-                v-model="r.person_id"
-                size="small"
-                placeholder="请选择"
-                style="width: 100%"
-              >
-                <el-option v-for="p in persons" :key="p.id" :label="p.name" :value="p.id" />
-              </el-select>
+              <div class="groups-wrap">
+                <div v-for="(group, gi) in r.groups" :key="gi" class="group-row">
+                  <span class="group-label">第 {{ gi + 1 }} 组</span>
+                  <div class="person-inputs">
+                    <el-select
+                      v-for="(pid, pi) in group"
+                      :key="pi"
+                      v-model="group[pi]"
+                      size="small"
+                      :placeholder="`选${pi + 1}人`"
+                      style="width: 110px"
+                    >
+                      <el-option v-for="p in persons" :key="p.id" :label="p.name" :value="p.id" />
+                    </el-select>
+                  </div>
+                  <el-button v-if="r.groups.length > 1" text type="danger" size="small" @click="removeGroup(r, gi)">删</el-button>
+                </div>
+                <el-button class="add-group" text type="primary" size="small" @click="addGroup(r)">+ 加一组</el-button>
+              </div>
             </div>
-          </template>
-        </el-table-column>
-      </el-table>
+          </div>
+        </el-tab-pane>
+
+        <el-tab-pane :label="`展开预览 · LCM ${cycleDays || 0} 天`" name="preview">
+          <div class="preview-head">
+            <span class="dim">基于生效日期 {{ effectiveFrom }} 推算，完整循环一次共 {{ cycleDays || 0 }} 天</span>
+            <el-button link type="primary" size="small" @click="activeTab = 'config'">← 返回配置修改</el-button>
+          </div>
+          <div class="preview-scroll">
+            <table class="preview-table">
+              <thead>
+                <tr>
+                  <th class="date-col">日期 / 星期</th>
+                  <th v-for="r in orderedRows" :key="r.shift_def_id">
+                    <span class="color-dot-sm" :style="{ background: shiftMap[r.shift_def_id]?.color ?? '#409eff' }" />
+                    {{ shiftMap[r.shift_def_id]?.name }}
+                    <span class="dim-sm">({{ fmtTime(shiftMap[r.shift_def_id]) }})</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(row, ri) in previewRows" :key="ri">
+                  <td class="date-cell">
+                    <div class="date-str">{{ row.date.slice(5) }}</div>
+                    <div class="week-str" :class="{ weekend: row.weekday === '六' || row.weekday === '日' }">
+                      周{{ row.weekday }}
+                    </div>
+                  </td>
+                  <td v-for="(names, si) in row.cells" :key="si" class="name-cell">
+                    <span v-for="(n, ni) in names" :key="ni" class="name-chip-sm">{{ n }}</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-if="!previewRows.length" class="preview-empty">请先完整填写每个班次的人员</div>
+          </div>
+        </el-tab-pane>
+      </el-tabs>
 
       <template #footer>
         <el-button @click="dialog = false">取消</el-button>
+        <el-button v-if="activeTab === 'config'" type="success" plain @click="activeTab = 'preview'">预览展开 →</el-button>
         <el-button type="primary" @click="submit">创建</el-button>
       </template>
     </el-dialog>
@@ -406,25 +400,67 @@ onMounted(load)
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ver { font-weight: 600; font-size: 15px; }
-.dim { color: #909399; font-size: 12px; font-weight: 400; }
+.dim { color: #909399; font-size: 12px; }
+.dim-sm { color: #909399; font-size: 11px; font-weight: normal; }
+.color-dot-sm { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
 .ops { display: flex; gap: 6px; flex-wrap: wrap; }
-.grid { margin-top: 12px; }
-.day-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0; border-top: 1px dashed #ebeef5; }
-.day-row:first-child { border-top: none; }
-.day-label { width: 64px; color: #606266; font-size: 13px; flex: none; }
-.shift-chip {
-  display: inline-flex; align-items: center; gap: 6px;
-  background: #f5f7fa; border: 1px solid #ebeef5; border-radius: 6px;
-  padding: 4px 10px; font-size: 13px;
+
+.shift-cards { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.shift-card {
+  display: flex; align-items: center; gap: 12px;
+  background: #fafbfc; border: 1px solid #ebeef5; border-radius: 6px;
+  padding: 8px 12px;
 }
-.shift-chip em { font-style: normal; color: #409eff; font-weight: 500; }
-.shift-chip .time { color: #909399; font-size: 12px; }
-.shift-chip strong { color: #303133; font-weight: 500; }
-.rotate-box { background: #fafafa; border: 1px solid #ebeef5; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; }
-.rotate-title { font-size: 13px; color: #303133; font-weight: 500; display: flex; gap: 8px; align-items: baseline; margin-bottom: 8px; }
-.rotate-row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-.rotate-shift { width: 120px; font-size: 13px; color: #606266; flex: none; }
-.rotate-actions { display: flex; gap: 8px; margin-top: 8px; }
-.day-cell { color: #606266; font-size: 13px; }
-.cell { display: flex; flex-direction: row; gap: 4px; }
+.shift-label {
+  display: flex; align-items: center; gap: 6px;
+  font-weight: 500; width: 140px; flex: none;
+}
+.color-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.seq-flow { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.seq-node { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; }
+.seq-node .name-chip {
+  background: #ecf5ff; color: #409eff; padding: 2px 6px; border-radius: 4px; font-weight: 500;
+}
+.seq-node.filled .name-chip { background: #f0f9eb; color: #67c23a; }
+.arrow { color: #c0c4cc; margin: 0 4px; }
+
+/* 编辑对话框 */
+.shift-edit-list { display: flex; flex-direction: column; gap: 10px; max-height: 52vh; overflow-y: auto; }
+.shift-edit-card {
+  border: 1px solid #ebeef5; border-radius: 6px; padding: 12px;
+}
+.shift-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.groups-wrap { display: flex; flex-direction: column; gap: 6px; }
+.group-row { display: flex; align-items: center; gap: 8px; }
+.group-label { width: 50px; color: #606266; font-size: 13px; flex: none; }
+.person-inputs { display: flex; gap: 6px; flex-wrap: wrap; }
+.add-group { align-self: flex-start; }
+
+/* Tabs */
+.dialog-tabs { margin-bottom: 0; }
+.dialog-tabs :deep(.el-tabs__content) { padding: 10px 2px; max-height: 68vh; overflow-y: auto; }
+
+/* 预览区 */
+.preview-head {
+  display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;
+  padding: 8px 12px; background: #fafbfc; border-radius: 4px; border: 1px solid #ebeef5;
+}
+.preview-scroll { max-height: 56vh; overflow-y: auto; border: 1px solid #ebeef5; border-radius: 6px; }
+.preview-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.preview-table th, .preview-table td { border-bottom: 1px solid #ebeef5; padding: 6px 8px; text-align: center; }
+.preview-table thead th {
+  position: sticky; top: 0; background: #fafbfc; font-weight: 500;
+  z-index: 1; white-space: nowrap; font-size: 12px; color: #606266;
+}
+.date-col { width: 84px; }
+.date-cell { line-height: 1.4; }
+.date-str { font-weight: 500; color: #303133; font-size: 12px; }
+.week-str { font-size: 11px; color: #909399; }
+.week-str.weekend { color: #e6a23c; }
+.name-cell { display: flex; justify-content: center; flex-wrap: wrap; gap: 3px; align-items: center; }
+.name-chip-sm {
+  background: #ecf5ff; color: #409eff; padding: 1px 6px; border-radius: 4px;
+  font-size: 12px; font-weight: 500; line-height: 1.5;
+}
+.preview-empty { padding: 20px; text-align: center; color: #c0c4cc; font-size: 13px; }
 </style>
