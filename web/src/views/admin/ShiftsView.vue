@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { onMounted, ref } from 'vue'
 
 import { api } from '@/api/endpoints'
@@ -7,23 +7,88 @@ import type { ShiftOut } from '@/api/types'
 
 const rows = ref<ShiftOut[]>([])
 const dialog = ref(false)
-const form = ref({ name: '', start_time: '08:00', end_time: '16:00', required_count: 1, color: '#409eff' })
+const editingId = ref<number | null>(null)
+const emptyForm = () => ({
+  name: '',
+  start_time: '08:00',
+  end_time: '16:00',
+  required_count: 1,
+  color: '#409eff',
+})
+const form = ref(emptyForm())
 
 async function load(): Promise<void> {
   rows.value = await api.shifts()
 }
 
-async function create(): Promise<void> {
-  await api.createShift({ ...form.value, start_time: `${form.value.start_time}:00`, end_time: `${form.value.end_time}:00` })
-  ElMessage.success('已新增班次')
+function openCreate(): void {
+  editingId.value = null
+  form.value = emptyForm()
+  dialog.value = true
+}
+
+function openEdit(row: ShiftOut): void {
+  editingId.value = row.id
+  form.value = {
+    name: row.name,
+    start_time: row.start_time.slice(0, 5),
+    end_time: row.end_time.slice(0, 5),
+    required_count: row.required_count,
+    color: row.color,
+  }
+  dialog.value = true
+}
+
+async function save(): Promise<void> {
+  if (!form.value.name.trim()) {
+    ElMessage.warning('请填写班次名称')
+    return
+  }
+  const payload = {
+    ...form.value,
+    start_time: `${form.value.start_time}:00`,
+    end_time: `${form.value.end_time}:00`,
+  }
+  if (editingId.value === null) {
+    await api.createShift(payload)
+    ElMessage.success('已新增班次')
+  } else {
+    await api.updateShift(editingId.value, payload)
+    ElMessage.success('已保存修改')
+  }
   dialog.value = false
   await load()
 }
 
 async function disable(row: ShiftOut): Promise<void> {
   await api.disableShift(row.id)
-  ElMessage.success('已停用')
+  ElMessage.success(`已停用「${row.name}」，后续排班模板不再生成该班次`)
   await load()
+}
+
+async function enable(row: ShiftOut): Promise<void> {
+  await api.enableShift(row.id)
+  ElMessage.success(`已启用「${row.name}」`)
+  await load()
+}
+
+async function remove(row: ShiftOut): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除班次「${row.name}」吗？删除后不可恢复。已被模板或排班引用的班次不能删除。`,
+      '删除班次',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await api.deleteShift(row.id)
+    ElMessage.success('已删除')
+    await load()
+  } catch {
+    // 错误提示由 axios 拦截器统一弹出（如存在引用返回 409）
+  }
 }
 
 onMounted(load)
@@ -33,7 +98,7 @@ onMounted(load)
   <div class="page">
     <div class="page-title">
       <h3>班次配置</h3>
-      <el-button type="primary" @click="dialog = true">新增班次</el-button>
+      <el-button type="primary" @click="openCreate">新增班次</el-button>
     </div>
     <el-table :data="rows">
       <el-table-column prop="name" label="名称" width="110" />
@@ -44,15 +109,29 @@ onMounted(load)
         </template>
       </el-table-column>
       <el-table-column prop="required_count" label="人数" width="80" />
-      <el-table-column prop="status" label="状态" width="90" />
-      <el-table-column label="操作" width="100">
+      <el-table-column label="颜色" width="80">
         <template #default="{ row }">
-          <el-button v-if="row.status === 'active'" text type="danger" @click="disable(row)">停用</el-button>
+          <span :style="{ display: 'inline-block', width: '16px', height: '16px', borderRadius: '4px', background: row.color }" />
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" width="90">
+        <template #default="{ row }">
+          <el-tag :type="row.status === 'active' ? 'success' : 'info'" size="small">
+            {{ row.status === 'active' ? '启用' : '停用' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="200">
+        <template #default="{ row }">
+          <el-button text type="primary" @click="openEdit(row)">编辑</el-button>
+          <el-button v-if="row.status === 'active'" text type="warning" @click="disable(row)">停用</el-button>
+          <el-button v-else text type="success" @click="enable(row)">启用</el-button>
+          <el-button text type="danger" @click="remove(row)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
 
-    <el-dialog v-model="dialog" title="新增班次" width="460px">
+    <el-dialog v-model="dialog" :title="editingId === null ? '新增班次' : '编辑班次'" width="460px">
       <el-form label-width="80px">
         <el-form-item label="名称"><el-input v-model="form.name" placeholder="如：早班" /></el-form-item>
         <el-form-item label="开始">
@@ -67,10 +146,16 @@ onMounted(load)
         <el-form-item label="人数">
           <el-input-number v-model="form.required_count" :min="1" />
         </el-form-item>
+        <el-form-item label="颜色">
+          <el-color-picker v-model="form.color" />
+        </el-form-item>
       </el-form>
+      <div v-if="editingId !== null" style="color: #909399; font-size: 12px">
+        修改不会影响已生成的历史排班记录，仅对后续模板生成生效。
+      </div>
       <template #footer>
         <el-button @click="dialog = false">取消</el-button>
-        <el-button type="primary" @click="create">保存</el-button>
+        <el-button type="primary" @click="save">保存</el-button>
       </template>
     </el-dialog>
   </div>

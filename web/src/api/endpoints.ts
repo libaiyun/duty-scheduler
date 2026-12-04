@@ -104,6 +104,8 @@ export const api = {
   updateShift: (id: number, payload: Record<string, unknown>) =>
     http.patch<ShiftOut>(`/shifts/${id}`, payload).then((r) => r.data),
   disableShift: (id: number) => http.post<ShiftOut>(`/shifts/${id}/disable`).then((r) => r.data),
+  enableShift: (id: number) => http.post<ShiftOut>(`/shifts/${id}/enable`).then((r) => r.data),
+  deleteShift: (id: number) => http.delete(`/shifts/${id}`).then((r) => r.data),
 
   templates: (roomId?: number) => http.get<TemplateOut[]>('/templates', { params: { room_id: roomId } }).then((r) => r.data),
   createTemplate: (payload: Record<string, unknown>) => http.post<TemplateOut>('/templates', payload).then((r) => r.data),

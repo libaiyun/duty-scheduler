@@ -1,12 +1,12 @@
-from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Response
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import require_roles
-from app.core.errors import not_found
+from app.core.errors import conflict, not_found
 from app.core.scope import ensure_room_access, resolve_room
 from app.db.session import get_session
-from app.models import Person, ShiftDefinition
+from app.models import CycleTemplateSlot, DutyShift, Person, ShiftDefinition
 from app.models.enums import Role, ShiftDefStatus
 from app.schemas.shift import ShiftIn, ShiftOut
 
@@ -59,3 +59,34 @@ async def disable_shift(shift_id: int, db: AsyncSession = Depends(get_session), 
     await db.commit()
     await db.refresh(sh)
     return sh
+
+
+@router.post("/{shift_id}/enable", response_model=ShiftOut)
+async def enable_shift(shift_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
+    sh = await db.get(ShiftDefinition, shift_id)
+    if not sh:
+        raise not_found("班次不存在")
+    ensure_room_access(actor, sh.room_id)
+    sh.status = ShiftDefStatus.active
+    await db.commit()
+    await db.refresh(sh)
+    return sh
+
+
+@router.delete("/{shift_id}", status_code=204)
+async def delete_shift(shift_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
+    sh = await db.get(ShiftDefinition, shift_id)
+    if not sh:
+        raise not_found("班次不存在")
+    ensure_room_access(actor, sh.room_id)
+    tpl_count = await db.scalar(
+        select(func.count()).select_from(CycleTemplateSlot).where(CycleTemplateSlot.shift_def_id == shift_id)
+    ) or 0
+    duty_count = await db.scalar(
+        select(func.count()).select_from(DutyShift).where(DutyShift.shift_def_id == shift_id)
+    ) or 0
+    if tpl_count or duty_count:
+        raise conflict(f"该班次已被 {tpl_count} 个模板槽位、{duty_count} 条排班记录引用，无法删除；可改为停用")
+    await db.delete(sh)
+    await db.commit()
+    return Response(status_code=204)
