@@ -108,6 +108,16 @@ async def patch_tpl(template_id: int, body: TemplatePatch, db: AsyncSession = De
         t.name = body.name
     if body.description is not None:
         t.description = body.description
+    if body.effective_from is not None:
+        t.effective_from = date.fromisoformat(body.effective_from)
+    if body.shifts is not None:
+        cycle_days, slot_objs = await validate_and_prepare(db, t.room_id, body.shifts)
+        # 删旧 slots，重建
+        await db.execute(CycleTemplateSlot.__table__.delete().where(CycleTemplateSlot.template_id == template_id))
+        for s in slot_objs:
+            s.template_id = t.id
+            db.add(s)
+        t.cycle_days = cycle_days
     await db.commit()
     await db.refresh(t)
     return await _to_out(db, t)

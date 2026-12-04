@@ -16,7 +16,8 @@ const persons = ref<PersonOut[]>([])
 
 const dialog = ref(false)
 const activeTab = ref<'config' | 'preview'>('config')
-const mode = ref<'create' | 'copy'>('create')
+const mode = ref<'create' | 'copy' | 'edit'>('create')
+const editingId = ref<number | null>(null)
 const sourceLabel = ref('')
 const nameInput = ref('')
 const descInput = ref('')
@@ -95,6 +96,7 @@ async function load(): Promise<void> {
 
 function openCreate(): void {
   mode.value = 'create'
+  editingId.value = null
   sourceLabel.value = ''
   nameInput.value = ''
   descInput.value = ''
@@ -109,11 +111,30 @@ function openCreate(): void {
 
 function openCopy(t: TemplateOut): void {
   mode.value = 'copy'
+  editingId.value = null
   sourceLabel.value = `基于「${t.name}」`
   nameInput.value = `${t.name} · 副本`
   descInput.value = t.description ?? ''
   activeTab.value = 'config'
   effectiveFrom.value = dayjs().format('YYYY-MM-DD')
+  const src = tplToRows(t)
+  const srcMap = new Map(src.map((r) => [r.shift_def_id, r]))
+  rows.value = shifts.value.map((s) => {
+    const prev = srcMap.get(s.id)
+    if (prev) return { shift_def_id: s.id, groups: prev.groups.map((g) => [...g]) }
+    return { shift_def_id: s.id, groups: [Array(s.required_count).fill(0)] }
+  })
+  dialog.value = true
+}
+
+function openEdit(t: TemplateOut): void {
+  mode.value = 'edit'
+  editingId.value = t.id
+  sourceLabel.value = ''
+  nameInput.value = t.name
+  descInput.value = t.description ?? ''
+  activeTab.value = 'config'
+  effectiveFrom.value = t.effective_from
   const src = tplToRows(t)
   const srcMap = new Map(src.map((r) => [r.shift_def_id, r]))
   rows.value = shifts.value.map((s) => {
@@ -170,31 +191,34 @@ async function submit(): Promise<void> {
     ElMessage.warning(missing)
     return
   }
-  const payload = {
-    name: nameInput.value.trim(),
-    description: descInput.value.trim() || null,
-    effective_from: effectiveFrom.value,
-    shifts: rows.value.map((r) => ({
-      shift_def_id: r.shift_def_id,
-      sequence: r.groups.map((g) => ({ persons: g })),
-    })),
-  }
+  const shiftsPayload = rows.value.map((r) => ({
+    shift_def_id: r.shift_def_id,
+    sequence: r.groups.map((g) => ({ persons: g })),
+  }))
+
   try {
-    await api.createTemplate(payload)
+    if (mode.value === 'edit' && editingId.value !== null) {
+      await api.patchTemplate(editingId.value, {
+        name: nameInput.value.trim(),
+        description: descInput.value.trim() || null,
+        effective_from: effectiveFrom.value,
+        shifts: shiftsPayload,
+      })
+      ElMessage.success('预设已更新')
+    } else {
+      await api.createTemplate({
+        name: nameInput.value.trim(),
+        description: descInput.value.trim() || null,
+        effective_from: effectiveFrom.value,
+        shifts: shiftsPayload,
+      })
+      ElMessage.success('预设已创建')
+    }
   } catch {
     return
   }
-  ElMessageBox.alert(
-    `预设「${nameInput.value}」已创建。
-· 系统计算的循环周期：**${cycleDays.value} 天**（各班次序列长度的最小公倍数）
-· 生效日期：${effectiveFrom.value}
-· 点击卡片上的「重排应用」后才会更新排班日历`,
-    '创建成功',
-    { type: 'success', confirmButtonText: '知道了', dangerouslyUseHTMLString: true },
-  ).then(() => {
-    dialog.value = false
-    load()
-  })
+  dialog.value = false
+  await load()
 }
 
 async function apply(t: TemplateOut): Promise<void> {
@@ -303,6 +327,7 @@ onMounted(load)
         </div>
         <div class="ops">
           <el-button size="small" type="primary" @click="apply(t)">重排应用</el-button>
+          <el-button size="small" @click="openEdit(t)">编辑</el-button>
           <el-button size="small" @click="openCopy(t)">复制</el-button>
           <el-button size="small" type="danger" @click="remove(t)">删除</el-button>
         </div>
@@ -337,7 +362,7 @@ onMounted(load)
     <!-- 新建 / 复制 对话框 -->
     <el-dialog
       v-model="dialog"
-      :title="mode === 'create' ? '新建预设' : `复制预设 ${sourceLabel ? '· ' + sourceLabel : ''}`"
+      :title="mode === 'create' ? '新建预设' : mode === 'edit' ? '编辑预设' : `复制预设 ${sourceLabel ? '· ' + sourceLabel : ''}`"
       width="960px"
       top="3vh"
     >
