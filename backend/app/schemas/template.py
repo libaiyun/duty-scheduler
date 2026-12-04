@@ -1,34 +1,42 @@
-from datetime import date
-
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
-class SlotIn(BaseModel):
-    day_index: int = Field(ge=1)
+class PersonGroupIn(BaseModel):
+    """序列里的一个组，对应班次的 required_count 个值班人"""
+    persons: list[int] = Field(..., min_length=1, description="该组值班人的 person_id 列表，长度须等于班次 required_count")
+
+
+class ShiftSequenceIn(BaseModel):
     shift_def_id: int
-    person_id: int
-    slot_index: int = Field(ge=0)
+    sequence: list[PersonGroupIn] = Field(..., min_length=1, description="班次序列：[组1, 组2, ...]，每个组是一组人")
 
 
 class TemplateIn(BaseModel):
-    room_id: int | None = None
-    cycle_days: int = Field(ge=1, le=60)
-    effective_from: date
-    slots: list[SlotIn]
+    effective_from: str
+    shifts: list[ShiftSequenceIn] = Field(..., min_length=1)
 
 
 class SlotOut(BaseModel):
-    day_index: int
+    model_config = ConfigDict(from_attributes=True)
     shift_def_id: int
+    sequence_index: int
+    person_index: int
     person_id: int
-    slot_index: int
+
+
+class ShiftSequenceOut(BaseModel):
+    shift_def_id: int
+    cycle_length: int
+    groups: list[list[int]]  # [[pid, pid], [pid, pid], ...]
 
 
 class TemplateOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
     id: int
     room_id: int
     version: int
-    cycle_days: int
-    effective_from: date
+    cycle_days: int  # LCM 自动计算
+    effective_from: str
     status: str
-    slots: list[SlotOut]
+    created_by: int | None
+    shifts: list[ShiftSequenceOut]

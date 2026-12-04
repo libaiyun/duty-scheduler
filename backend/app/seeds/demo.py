@@ -57,16 +57,33 @@ async def reset_demo(db: AsyncSession) -> dict:
     db.add_all(shifts)
     await db.flush()
 
-    template = CycleTemplate(room_id=room.id, version=1, cycle_days=3, effective_from=date.today(),
+    template = CycleTemplate(room_id=room.id, version=1, cycle_days=12, effective_from=date.today(),
                              created_by=director.id)
     db.add(template)
     await db.flush()
-    for day_index in range(1, 4):
-        for idx, shift in enumerate(shifts):
-            db.add(CycleTemplateSlot(
-                template_id=template.id, day_index=day_index, shift_def_id=shift.id,
-                person_id=ops[(day_index - 1 + idx) % len(ops)].id, slot_index=0,
-            ))
+    # 早班 3 组循环: [李强], [王芳], [赵磊]
+    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[0].id,
+                             sequence_index=0, person_index=0, person_id=ops[0].id))
+    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[0].id,
+                             sequence_index=1, person_index=0, person_id=ops[1].id))
+    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[0].id,
+                             sequence_index=2, person_index=0, person_id=ops[2].id))
+    # 中班 4 组混合: [陈静], [李强], [王芳], [赵磊]
+    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[1].id,
+                             sequence_index=0, person_index=0, person_id=ops[3].id))
+    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[1].id,
+                             sequence_index=1, person_index=0, person_id=ops[0].id))
+    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[1].id,
+                             sequence_index=2, person_index=0, person_id=ops[1].id))
+    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[1].id,
+                             sequence_index=3, person_index=0, person_id=ops[2].id))
+    # 晚班 3 组循环: [王芳], [赵磊], [李强]
+    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[2].id,
+                             sequence_index=0, person_index=0, person_id=ops[1].id))
+    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[2].id,
+                             sequence_index=1, person_index=0, person_id=ops[2].id))
+    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[2].id,
+                             sequence_index=2, person_index=0, person_id=ops[0].id))
     await db.flush()
 
     today = date.today()

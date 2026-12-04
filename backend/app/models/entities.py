@@ -59,20 +59,26 @@ class CycleTemplate(Base, TimestampMixin):
     id: Mapped[int] = mapped_column(primary_key=True)
     room_id: Mapped[int] = mapped_column(ForeignKey("rooms.id"))
     version: Mapped[int] = mapped_column(Integer, default=1)
-    cycle_days: Mapped[int] = mapped_column(Integer)
+    cycle_days: Mapped[int] = mapped_column(Integer)  # LCM 自动计算，只读展示
     effective_from: Mapped[date] = mapped_column(Date)
     status: Mapped[TemplateStatus] = mapped_column(SAEnum(TemplateStatus), default=TemplateStatus.active)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("persons.id"), nullable=True)
 
 
 class CycleTemplateSlot(Base):
+    """每个班次的序列配置：sequence_index=第几组, person_index=组内第几个人。
+    展开第 d 天（相对 effective_from 的偏移）时，取 sequence_index = offset % len(sequence)。"""
     __tablename__ = "cycle_template_slots"
+    __table_args__ = (
+        UniqueConstraint("template_id", "shift_def_id", "sequence_index", "person_index",
+                         name="uq_tpl_shift_seq_person"),
+    )
     id: Mapped[int] = mapped_column(primary_key=True)
     template_id: Mapped[int] = mapped_column(ForeignKey("cycle_templates.id"))
-    day_index: Mapped[int] = mapped_column(Integer)
     shift_def_id: Mapped[int] = mapped_column(ForeignKey("shift_definitions.id"))
+    sequence_index: Mapped[int] = mapped_column(Integer)  # 第几个组（0-based）
+    person_index: Mapped[int] = mapped_column(Integer, default=0)  # 组内第几个人（0-based）
     person_id: Mapped[int] = mapped_column(ForeignKey("persons.id"))
-    slot_index: Mapped[int] = mapped_column(Integer, default=0)
 
 
 class DutyShift(Base, TimestampMixin):

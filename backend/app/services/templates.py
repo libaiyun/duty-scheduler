@@ -1,82 +1,81 @@
+from math import gcd
 from collections import defaultdict
 
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.models import CycleTemplate, CycleTemplateSlot, Person, ShiftDefinition
 from app.models.enums import ShiftDefStatus
-from app.schemas.template import SlotIn
+from app.schemas.template import ShiftSequenceIn
 
 
-async def validate_slots(db: AsyncSession, room_id: int, slots: list[SlotIn], cycle_days: int) -> None:
-    if not slots:
-        raise AppError("empty_slots", "模板至少需要一个排班格", 400)
+def lcm(a: int, b: int) -> int:
+    return a * b // gcd(a, b)
 
-    for s in slots:
-        if s.day_index > cycle_days:
-            raise AppError("day_out_of_range", f"第{s.day_index}天超出循环天数 {cycle_days}", 400)
 
-    seen: set[tuple[int, int, int]] = set()
-    for s in slots:
-        key = (s.day_index, s.shift_def_id, s.slot_index)
-        if key in seen:
-            raise AppError(
-                "duplicate_slot",
-                f"第{s.day_index}天 同一班次的岗位 {s.slot_index + 1} 重复配置",
-                400,
-            )
-        seen.add(key)
+async def validate_and_prepare(db: AsyncSession, room_id: int, shifts: list[ShiftSequenceIn]) -> tuple[int, list[CycleTemplateSlot]]:
+    """校验并展平成 slot 列表，返回 (cycle_days_lcm, slots)"""
+    if not shifts:
+        raise AppError("empty_shifts", "模板至少需要一个班次", 400)
 
-    shift_ids = {s.shift_def_id for s in slots}
-    shifts = {
+    # 班次校验
+    shift_ids = [s.shift_def_id for s in shifts]
+    shifts_obj = {
         s.id: s for s in (await db.execute(
             select(ShiftDefinition).where(ShiftDefinition.id.in_(shift_ids))
         )).scalars().all()
     }
-    if len(shifts) != len(shift_ids):
+    if len(shifts_obj) != len(shift_ids):
         raise AppError("invalid_shift", "存在无效班次", 400)
-    for s in shifts.values():
-        if s.room_id != room_id:
-            raise AppError("cross_room", "班次不属于本机房", 400)
-        if s.status != ShiftDefStatus.active:
-            raise AppError("shift_disabled", f"班次「{s.name}」已停用，不能用于新模板", 400)
+    for sid, sh in shifts_obj.items():
+        if sh.room_id != room_id:
+            raise AppError("cross_room", f"班次「{sh.name}」不属于本机房", 400)
+        if sh.status != ShiftDefStatus.active:
+            raise AppError("shift_disabled", f"班次「{sh.name}」已停用，不能用于模板", 400)
 
-    person_ids = {s.person_id for s in slots}
+    # 每个班次的序列长度 & LCM
+    lengths: list[int] = []
+    for s in shifts:
+        lengths.append(len(s.sequence))
+    cycle_days = lengths[0]
+    for l in lengths[1:]:
+        cycle_days = lcm(cycle_days, l)
+
+    # 人员收集
+    person_ids = {p for s in shifts for g in s.sequence for p in g.persons}
     persons = {
         p.id: p for p in (await db.execute(select(Person).where(Person.id.in_(person_ids)))).scalars().all()
     }
-    for pid in person_ids:
-        p = persons.get(pid)
-        if p is None or p.room_id != room_id:
-            raise AppError("invalid_person", "存在无效人员", 400)
 
-    # 每个 (day_index, shift_def) 的人数必须等于 required_count
-    counts: dict[tuple[int, int], int] = defaultdict(int)
-    for s in slots:
-        counts[(s.day_index, s.shift_def_id)] += 1
-    for s in shifts.values():
-        for day in range(1, cycle_days + 1):
-            need = s.required_count
-            got = counts.get((day, s.id), 0)
-            if got and got != need:
-                raise AppError("count_mismatch", f"班次「{s.name}」第{day}天需要 {need} 人，当前配置 {got} 人", 400)
+    slots: list[CycleTemplateSlot] = []
+    for s in shifts:
+        sh = shifts_obj[s.shift_def_id]
+        for seq_idx, group in enumerate(s.sequence):
+            if len(group.persons) != sh.required_count:
+                raise AppError(
+                    "count_mismatch",
+                    f"班次「{sh.name}」第 {seq_idx + 1} 组需 {sh.required_count} 人，实际 {len(group.persons)} 人",
+                    400,
+                )
+            for person_idx, pid in enumerate(group.persons):
+                p = persons.get(pid)
+                if p is None or p.room_id != room_id:
+                    raise AppError("invalid_person", "存在无效人员", 400)
+                slots.append(CycleTemplateSlot(
+                    shift_def_id=s.shift_def_id,
+                    sequence_index=seq_idx,
+                    person_index=person_idx,
+                    person_id=pid,
+                ))
+
+    return cycle_days, slots
 
 
-async def create_template(db: AsyncSession, room_id: int, cycle_days: int, effective_from, slots: list[SlotIn], created_by: int) -> CycleTemplate:
-    await validate_slots(db, room_id, slots, cycle_days)
-    # 不归档旧版本：按 effective_from 选取"生效日<=目标日"的最新版本，历史与未来并存
-    max_ver = (await db.execute(
-        select(func.coalesce(func.max(CycleTemplate.version), 0)).where(CycleTemplate.room_id == room_id)
-    )).scalar_one()
-    tpl = CycleTemplate(
-        room_id=room_id, version=max_ver + 1, cycle_days=cycle_days,
-        effective_from=effective_from, created_by=created_by,
-    )
-    db.add(tpl)
-    await db.flush()
-    for s in slots:
-        db.add(CycleTemplateSlot(template_id=tpl.id, day_index=s.day_index, shift_def_id=s.shift_def_id,
-                                 person_id=s.person_id, slot_index=s.slot_index))
-    await db.flush()
-    return tpl
+async def compute_sequence_index(tpl: CycleTemplate, duty_date) -> dict[int, int]:
+    """给定模板和日期，返回 {shift_def_id: sequence_index} 映射。
+    序列长度由 slots 动态决定（允许不同班次序列长度不同）。"""
+    offset = (duty_date - tpl.effective_from).days
+    out: dict[int, int] = {}
+    # 懒加载 slots 需要 session
+    return out  # 占位，由调用方用 slots 现算
