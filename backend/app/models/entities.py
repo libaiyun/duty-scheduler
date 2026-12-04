@@ -63,6 +63,7 @@ class CycleTemplate(Base, TimestampMixin):
     cycle_days: Mapped[int] = mapped_column(Integer)  # LCM 自动计算，只读展示
     effective_from: Mapped[date] = mapped_column(Date)
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)  # 同机房唯一 true
+    roster_in_sync: Mapped[bool] = mapped_column(Boolean, default=True)  # false 表示模板被改过但还没重排
     created_by: Mapped[int | None] = mapped_column(ForeignKey("persons.id"), nullable=True)
 
 

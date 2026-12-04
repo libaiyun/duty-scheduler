@@ -40,5 +40,6 @@ class TemplateOut(BaseModel):
     cycle_days: int  # LCM 自动计算
     effective_from: str
     is_active: bool
+    roster_in_sync: bool
     created_by: int | None
     shifts: list[ShiftSequenceOut]

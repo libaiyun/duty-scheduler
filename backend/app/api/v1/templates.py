@@ -47,7 +47,7 @@ async def _to_out(db: AsyncSession, t: CycleTemplate) -> TemplateOut:
     return TemplateOut(
         id=t.id, room_id=t.room_id, name=t.name, description=t.description,
         cycle_days=t.cycle_days, effective_from=t.effective_from.isoformat(),
-        is_active=t.is_active, created_by=t.created_by,
+        is_active=t.is_active, roster_in_sync=t.roster_in_sync, created_by=t.created_by,
         shifts=shifts_out,
     )
 
@@ -118,6 +118,7 @@ async def patch_tpl(template_id: int, body: TemplatePatch, db: AsyncSession = De
             s.template_id = t.id
             db.add(s)
         t.cycle_days = cycle_days
+        t.roster_in_sync = False  # 序列改了但排班没重排 → 标记不同步
     await db.commit()
     await db.refresh(t)
     return await _to_out(db, t)
@@ -141,6 +142,7 @@ async def apply_template(template_id: int, db: AsyncSession = Depends(get_sessio
         update(CycleTemplate).where(CycleTemplate.room_id == t.room_id).values(is_active=False)
     )
     t.is_active = True
+    t.roster_in_sync = True  # 重排完 = 模板和排班同步
 
     await db.commit()
     return {"conflict_count": len(conflicts), "conflict_ids": [c.id for c in conflicts],

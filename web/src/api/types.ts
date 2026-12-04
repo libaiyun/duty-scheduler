@@ -58,6 +58,7 @@ export interface TemplateOut {
   cycle_days: number  // LCM 自动计算
   effective_from: string
   is_active: boolean
+  roster_in_sync: boolean
   created_by: number | null
   shifts: ShiftSequenceOut[]
 }

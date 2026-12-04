@@ -323,6 +323,7 @@ onMounted(load)
         <div class="meta">
           <span class="preset-name">{{ t.name }}</span>
           <el-tag v-if="t.is_active" type="success" size="small" effect="dark">✓ 当前使用中</el-tag>
+          <el-tag v-if="t.is_active && !t.roster_in_sync" type="warning" size="small" effect="dark" title="模板已修改，排班未同步">⚠️ 待重排</el-tag>
           <span class="dim">循环周期 {{ t.cycle_days }} 天 · 生效 {{ t.effective_from }}</span>
         </div>
         <div class="ops">
