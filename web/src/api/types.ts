@@ -38,6 +38,8 @@ export interface ShiftSequenceIn {
 }
 
 export interface TemplateIn {
+  name: string
+  description?: string | null
   effective_from: string
   shifts: ShiftSequenceIn[]
 }
@@ -51,10 +53,11 @@ export interface ShiftSequenceOut {
 export interface TemplateOut {
   id: number
   room_id: number
-  version: number
+  name: string
+  description: string | null
   cycle_days: number  // LCM 自动计算
   effective_from: string
-  status: string
+  is_active: boolean
   created_by: number | null
   shifts: ShiftSequenceOut[]
 }

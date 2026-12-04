@@ -4,18 +4,18 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import CycleTemplate, CycleTemplateSlot, DutyShift, ShiftDefinition
-from app.models.enums import TemplateStatus
 
 
 async def active_template_for(db: AsyncSession, room_id: int, duty_date: date) -> CycleTemplate | None:
+    """找该机房 is_active=true 且 effective_from <= duty_date 的最新预设。"""
     stmt = (
         select(CycleTemplate)
         .where(
             CycleTemplate.room_id == room_id,
-            CycleTemplate.status == TemplateStatus.active,
+            CycleTemplate.is_active.is_(True),
             CycleTemplate.effective_from <= duty_date,
         )
-        .order_by(CycleTemplate.effective_from.desc(), CycleTemplate.version.desc())
+        .order_by(CycleTemplate.effective_from.desc(), CycleTemplate.id.desc())
     )
     return (await db.execute(stmt)).scalars().first()
 

@@ -58,10 +58,11 @@ class CycleTemplate(Base, TimestampMixin):
     __tablename__ = "cycle_templates"
     id: Mapped[int] = mapped_column(primary_key=True)
     room_id: Mapped[int] = mapped_column(ForeignKey("rooms.id"))
-    version: Mapped[int] = mapped_column(Integer, default=1)
+    name: Mapped[str] = mapped_column(String(80))
+    description: Mapped[str | None] = mapped_column(String(200), nullable=True)
     cycle_days: Mapped[int] = mapped_column(Integer)  # LCM 自动计算，只读展示
     effective_from: Mapped[date] = mapped_column(Date)
-    status: Mapped[TemplateStatus] = mapped_column(SAEnum(TemplateStatus), default=TemplateStatus.active)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=False)  # 同机房唯一 true
     created_by: Mapped[int | None] = mapped_column(ForeignKey("persons.id"), nullable=True)
 
 

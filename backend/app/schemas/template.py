@@ -12,16 +12,15 @@ class ShiftSequenceIn(BaseModel):
 
 
 class TemplateIn(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=200)
     effective_from: str
     shifts: list[ShiftSequenceIn] = Field(..., min_length=1)
 
 
-class SlotOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-    shift_def_id: int
-    sequence_index: int
-    person_index: int
-    person_id: int
+class TemplatePatch(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    description: str | None = Field(default=None, max_length=200)
 
 
 class ShiftSequenceOut(BaseModel):
@@ -34,9 +33,10 @@ class TemplateOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     room_id: int
-    version: int
+    name: str
+    description: str | None
     cycle_days: int  # LCM 自动计算
     effective_from: str
-    status: str
+    is_active: bool
     created_by: int | None
     shifts: list[ShiftSequenceOut]

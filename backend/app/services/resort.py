@@ -35,12 +35,20 @@ async def _shift_sequence_map(db: AsyncSession, tpl: CycleTemplate) -> dict[int,
     return out
 
 
-async def resort_roster(db: AsyncSession, room_id: int, start: date, days: int = 90) -> list[DutyShift]:
-    """按当前生效模板对 [start, start+days) 增量对账，返回被标记冲突的排班行。"""
+async def resort_roster(db: AsyncSession, room_id: int, start: date, days: int = 90,
+                        force_template_id: int | None = None) -> list[DutyShift]:
+    """按当前生效模板对 [start, start+days) 增量对账，返回被标记冲突的排班行。
+    
+    force_template_id: 如果传了，强制用这个预设排所有天（忽略日期匹配）。
+    """
     conflicts: list[DutyShift] = []
+    forced_tpl: CycleTemplate | None = None
+    if force_template_id is not None:
+        forced_tpl = await db.get(CycleTemplate, force_template_id)
+
     for offset in range(days):
         d = start + timedelta(days=offset)
-        tpl = await active_template_for(db, room_id, d)
+        tpl = forced_tpl if forced_tpl is not None else await active_template_for(db, room_id, d)
         if tpl is None:
             continue
         shift_map = await _shift_sequence_map(db, tpl)

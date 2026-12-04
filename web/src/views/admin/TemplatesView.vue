@@ -18,6 +18,8 @@ const dialog = ref(false)
 const activeTab = ref<'config' | 'preview'>('config')
 const mode = ref<'create' | 'copy'>('create')
 const sourceLabel = ref('')
+const nameInput = ref('')
+const descInput = ref('')
 const effectiveFrom = ref(dayjs().format('YYYY-MM-DD'))
 const rows = ref<ShiftRow[]>([])
 
@@ -94,6 +96,8 @@ async function load(): Promise<void> {
 function openCreate(): void {
   mode.value = 'create'
   sourceLabel.value = ''
+  nameInput.value = ''
+  descInput.value = ''
   activeTab.value = 'config'
   effectiveFrom.value = dayjs().format('YYYY-MM-DD')
   rows.value = shifts.value.map((s) => ({
@@ -105,10 +109,11 @@ function openCreate(): void {
 
 function openCopy(t: TemplateOut): void {
   mode.value = 'copy'
-  sourceLabel.value = `基于 v${t.version}`
+  sourceLabel.value = `基于「${t.name}」`
+  nameInput.value = `${t.name} · 副本`
+  descInput.value = t.description ?? ''
   activeTab.value = 'config'
   effectiveFrom.value = dayjs().format('YYYY-MM-DD')
-  // 用源版本的 shifts，如果源版本有已停用的 shift，按 shift_def_id 合并
   const src = tplToRows(t)
   const srcMap = new Map(src.map((r) => [r.shift_def_id, r]))
   rows.value = shifts.value.map((s) => {
@@ -156,12 +161,18 @@ function allFilled(): string | null {
 }
 
 async function submit(): Promise<void> {
+  if (!nameInput.value.trim()) {
+    ElMessage.warning('请填写预设名称')
+    return
+  }
   const missing = allFilled()
   if (missing) {
     ElMessage.warning(missing)
     return
   }
   const payload = {
+    name: nameInput.value.trim(),
+    description: descInput.value.trim() || null,
     effective_from: effectiveFrom.value,
     shifts: rows.value.map((r) => ({
       shift_def_id: r.shift_def_id,
@@ -171,14 +182,14 @@ async function submit(): Promise<void> {
   try {
     await api.createTemplate(payload)
   } catch {
-    return  // 错误已由 axios 拦截器显示
+    return
   }
   ElMessageBox.alert(
-    `新版本已创建。
+    `预设「${nameInput.value}」已创建。
 · 系统计算的循环周期：**${cycleDays.value} 天**（各班次序列长度的最小公倍数）
 · 生效日期：${effectiveFrom.value}
-· 点击「按此模板重排」后才会更新排班日历`,
-    `创建成功 · v${(templates.value[0]?.version ?? 0) + 1}`,
+· 点击卡片上的「重排应用」后才会更新排班日历`,
+    '创建成功',
     { type: 'success', confirmButtonText: '知道了', dangerouslyUseHTMLString: true },
   ).then(() => {
     dialog.value = false
@@ -189,21 +200,24 @@ async function submit(): Promise<void> {
 async function apply(t: TemplateOut): Promise<void> {
   try {
     const preview = await api.applyTemplatePreview(t.id)
+    const skippedNote = preview.skipped_past_days > 0
+      ? `<span style="color:#909399;font-size:12px;margin-left:8px">（预设生效日 ${preview.preset_effective_from}，跳过已过 ${preview.skipped_past_days} 天）</span>`
+      : ''
     const summary = `
 <table style="margin:8px 0;font-size:13px;line-height:1.9">
-  <tr><td style="color:#909399;padding-right:12px">生效日期</td><td><b>${preview.effective_from}</b></td></tr>
-  <tr><td style="color:#909399;padding-right:12px">覆盖范围</td><td>${preview.effective_from} → <b>${preview.end_date}</b>（90 天）</td></tr>
-  <tr><td style="color:#909399;padding-right:12px">排班条目</td><td>约 <b>${preview.coverage_count}</b> 条（班次×天数×人数）</td></tr>
+  <tr><td style="color:#909399;padding-right:12px">预设生效</td><td><b>${preview.preset_effective_from}</b>${skippedNote}</td></tr>
+  <tr><td style="color:#909399;padding-right:12px">实际展开</td><td>${preview.actual_start} → <b>${preview.end_date}</b>（90 天）</td></tr>
+  <tr><td style="color:#909399;padding-right:12px">排班条目</td><td>约 <b>${preview.coverage_count}</b> 条</td></tr>
   <tr><td style="color:#909399;padding-right:12px">冲突提示</td><td>
     ${preview.conflict_count > 0
       ? `<span style="color:#e6a23c">⚠️ ${preview.conflict_count} 个班次（跨 ${preview.conflict_days} 天）有请假/换班/代班冲突，将保留原排班不覆盖</span>`
       : `<span style="color:#67c23a">✅ 无冲突</span>`}
   </td></tr>
 </table>
-<p style="color:#909399;font-size:12px;margin:0">确认后将立即生效，修改可通过「重排」再次更新。</p>`
+<p style="color:#909399;font-size:12px;margin:0">确认后将立即生效，原当前使用中的预设自动停用。</p>`
 
     await ElMessageBox.confirm(
-      `<div style="font-size:14px;font-weight:600;margin-bottom:4px">即将用 <b>v${t.version}</b> 重排未来 90 天排班</div>${summary}`,
+      `<div style="font-size:14px;font-weight:600;margin-bottom:4px">即将应用预设 <b>「${t.name}」</b> 并覆盖未来排班</div>${summary}`,
       '重排确认',
       {
         dangerouslyUseHTMLString: true,
@@ -213,44 +227,40 @@ async function apply(t: TemplateOut): Promise<void> {
       },
     )
   } catch {
-    return // 用户取消或 preview 失败
+    return
   }
 
   try {
     const res = await api.applyTemplate(t.id)
+    const note = res.actual_start !== t.effective_from
+      ? `（实际从 ${res.actual_start} 开始，跳过已过日期）`
+      : ''
     if (res.conflict_count > 0) {
-      ElMessage.warning(`重排完成：${res.conflict_count} 个班次冲突被跳过，请核对排班日历`)
+      ElMessage.warning(`重排完成：${res.conflict_count} 个班次冲突被跳过${note}`)
     } else {
-      ElMessage.success(`已按 v${t.version} 重排未来 90 天排班`)
+      ElMessage.success(`已应用「${t.name}」重排未来 90 天排班${note}`)
     }
+    await load()
   } catch {
     // axios 拦截器已处理
   }
 }
 
-async function disable(t: TemplateOut): Promise<void> {
-  try {
-    await api.disableTemplate(t.id)
-    ElMessage.success(`已停用 v${t.version}`)
-    await load()
-  } catch {}
-}
-
-async function enable(t: TemplateOut): Promise<void> {
-  try {
-    await api.enableTemplate(t.id)
-    ElMessage.success(`已启用 v${t.version}`)
-    await load()
-  } catch {}
-}
-
 async function remove(t: TemplateOut): Promise<void> {
   try {
-    await ElMessageBox.confirm(
-      `确定删除 v${t.version} 吗？已生成排班的模板无法删除（可改为停用）。`,
-      '删除模板',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    )
+    if (t.is_active) {
+      await ElMessageBox.confirm(
+        `「${t.name}」当前正在使用中，删除前请先应用其他预设。确定要删除吗？`,
+        '删除预设',
+        { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+      )
+    } else {
+      await ElMessageBox.confirm(
+        `确定删除预设「${t.name}」吗？此操作不可恢复。`,
+        '删除预设',
+        { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+      )
+    }
   } catch {
     return
   }
@@ -278,27 +288,22 @@ onMounted(load)
 <template>
   <div class="page">
     <div class="page-title">
-      <h3>排班模板</h3>
-      <el-button type="primary" @click="openCreate">新建版本</el-button>
+      <h3>排班预设</h3>
+      <el-button type="primary" @click="openCreate">新建预设</el-button>
     </div>
 
-    <el-empty v-if="!templates.length" description="暂无模板，点击右上角新建版本" />
+    <el-empty v-if="!templates.length" description="暂无预设，点击右上角新建" />
 
     <el-card v-for="t in templates" :key="t.id" class="tpl">
       <div class="head">
         <div class="meta">
-          <span class="ver">v{{ t.version }}</span>
-          <el-tag v-if="t.status === 'active'" type="success" size="small" effect="dark">最新版本</el-tag>
-          <el-tag :type="t.status === 'active' ? 'success' : 'info'" size="small">
-            {{ t.status === 'active' ? '启用中' : '已停用' }}
-          </el-tag>
+          <span class="preset-name">{{ t.name }}</span>
+          <el-tag v-if="t.is_active" type="success" size="small" effect="dark">✓ 当前使用中</el-tag>
           <span class="dim">循环周期 {{ t.cycle_days }} 天 · 生效 {{ t.effective_from }}</span>
         </div>
         <div class="ops">
-          <el-button v-if="t.status === 'active'" size="small" type="primary" @click="apply(t)">按此模板重排</el-button>
-          <el-button size="small" @click="openCopy(t)">另存为新版本</el-button>
-          <el-button v-if="t.status === 'active'" size="small" type="warning" @click="disable(t)">停用</el-button>
-          <el-button v-else size="small" type="success" @click="enable(t)">启用</el-button>
+          <el-button size="small" type="primary" @click="apply(t)">重排应用</el-button>
+          <el-button size="small" @click="openCopy(t)">复制</el-button>
           <el-button size="small" type="danger" @click="remove(t)">删除</el-button>
         </div>
       </div>
@@ -329,15 +334,23 @@ onMounted(load)
       </div>
     </el-card>
 
-    <!-- 新建 / 另存为 对话框 -->
+    <!-- 新建 / 复制 对话框 -->
     <el-dialog
       v-model="dialog"
-      :title="mode === 'create' ? '新建模板版本' : `另存为新版本 ${sourceLabel ? '· ' + sourceLabel : ''}`"
+      :title="mode === 'create' ? '新建预设' : `复制预设 ${sourceLabel ? '· ' + sourceLabel : ''}`"
       width="960px"
       top="3vh"
     >
       <el-tabs v-model="activeTab" class="dialog-tabs">
         <el-tab-pane label="序列配置" name="config">
+          <el-form label-width="90px" inline>
+            <el-form-item label="预设名称" required>
+              <el-input v-model="nameInput" placeholder="如：常规排班、春节模式" maxlength="80" style="width:220px" />
+            </el-form-item>
+            <el-form-item label="描述">
+              <el-input v-model="descInput" placeholder="可选说明" maxlength="200" style="width:220px" />
+            </el-form-item>
+          </el-form>
           <el-form label-width="90px" inline>
             <el-form-item label="生效日期">
               <el-date-picker v-model="effectiveFrom" type="date" value-format="YYYY-MM-DD" />
@@ -428,7 +441,7 @@ onMounted(load)
 .tpl { margin-bottom: 12px; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.ver { font-weight: 600; font-size: 15px; }
+.preset-name { font-weight: 600; font-size: 15px; }
 .dim { color: #909399; font-size: 12px; }
 .dim-sm { color: #909399; font-size: 11px; font-weight: normal; }
 .color-dot-sm { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }

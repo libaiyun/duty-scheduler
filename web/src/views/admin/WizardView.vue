@@ -36,7 +36,7 @@ async function load(): Promise<void> {
     const [shifts, persons, tpls] = await Promise.all([api.shifts(), api.persons(), api.templates()])
     counts.value = { shifts: shifts.length, persons: persons.length, templates: tpls.length }
     templates.value = tpls
-    chosen.value = tpls.find((t) => t.status === 'active')?.id ?? null
+    chosen.value = tpls.find((t) => t.is_active)?.id ?? null
     step.value = 1
   }
 }
@@ -124,7 +124,7 @@ onMounted(load)
       <div style="margin-top: 16px">
         <el-select v-model="chosen" placeholder="选择要应用的模板" style="width: 240px">
           <el-option v-for="t in templates" :key="t.id" :value="t.id"
-                     :label="`v${t.version} · ${t.cycle_days} 天循环 · ${t.effective_from}`" />
+                     :label="`${t.name} · ${t.cycle_days} 天循环 · ${t.effective_from}`" />
         </el-select>
         <el-button type="primary" style="margin-left: 8px" @click="applyTemplate">生成排班</el-button>
       </div>

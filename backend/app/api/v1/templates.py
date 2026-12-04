@@ -2,7 +2,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, Response
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import require_roles
@@ -10,8 +10,8 @@ from app.core.errors import conflict, not_found
 from app.core.scope import ensure_room_access, resolve_room
 from app.db.session import get_session
 from app.models import CycleTemplate, CycleTemplateSlot, DutyShift, Person
-from app.models.enums import Role, TemplateStatus
-from app.schemas.template import (ShiftSequenceOut, TemplateIn, TemplateOut)
+from app.models.enums import Role
+from app.schemas.template import ShiftSequenceOut, TemplateIn, TemplateOut, TemplatePatch
 from app.services.templates import validate_and_prepare
 
 router = APIRouter(prefix="/templates", tags=["templates"])
@@ -22,7 +22,6 @@ async def _to_out(db: AsyncSession, t: CycleTemplate) -> TemplateOut:
     slots = (await db.execute(
         select(CycleTemplateSlot).where(CycleTemplateSlot.template_id == t.id)
     )).scalars().all()
-    # 按 shift 聚合
     grouped: dict[int, list[CycleTemplateSlot]] = defaultdict(list)
     for s in slots:
         grouped[s.shift_def_id].append(s)
@@ -30,7 +29,6 @@ async def _to_out(db: AsyncSession, t: CycleTemplate) -> TemplateOut:
     shifts_out: list[ShiftSequenceOut] = []
     for shift_def_id, g in grouped.items():
         g.sort(key=lambda x: (x.sequence_index, x.person_index))
-        # 找到每个 sequence_index 的长度
         seq_len = max(s.sequence_index for s in g) + 1
         groups: list[list[int]] = []
         for s in g:
@@ -47,17 +45,23 @@ async def _to_out(db: AsyncSession, t: CycleTemplate) -> TemplateOut:
     shifts_out.sort(key=lambda x: x.shift_def_id)
 
     return TemplateOut(
-        id=t.id, room_id=t.room_id, version=t.version, cycle_days=t.cycle_days,
-        effective_from=t.effective_from.isoformat(), status=t.status.value,
-        created_by=t.created_by,
+        id=t.id, room_id=t.room_id, name=t.name, description=t.description,
+        cycle_days=t.cycle_days, effective_from=t.effective_from.isoformat(),
+        is_active=t.is_active, created_by=t.created_by,
         shifts=shifts_out,
     )
+
+
+def _clamp_start(effective_from: date) -> date:
+    """如果 effective_from 在过去，实际从今天开始排。"""
+    today = date.today()
+    return max(effective_from, today)
 
 
 @router.get("", response_model=list[TemplateOut])
 async def list_templates(room_id: int | None = None, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
     rid = resolve_room(actor, room_id)
-    stmt = select(CycleTemplate).order_by(CycleTemplate.version.desc())
+    stmt = select(CycleTemplate).order_by(CycleTemplate.is_active.desc(), CycleTemplate.id.desc())
     if rid is not None:
         stmt = stmt.where(CycleTemplate.room_id == rid)
     temps = (await db.execute(stmt)).scalars().all()
@@ -68,7 +72,7 @@ async def list_templates(room_id: int | None = None, db: AsyncSession = Depends(
 async def get_template(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
     t = await db.get(CycleTemplate, template_id)
     if not t:
-        raise not_found("模板不存在")
+        raise not_found("预设不存在")
     ensure_room_access(actor, t.room_id)
     return await _to_out(db, t)
 
@@ -78,13 +82,10 @@ async def create_tpl(body: TemplateIn, db: AsyncSession = Depends(get_session), 
     rid = resolve_room(actor, None)
     cycle_days, slot_objs = await validate_and_prepare(db, rid, body.shifts)
 
-    max_ver = (await db.execute(
-        select(func.coalesce(func.max(CycleTemplate.version), 0)).where(CycleTemplate.room_id == rid)
-    )).scalar_one()
-
     t = CycleTemplate(
-        room_id=rid, version=max_ver + 1, cycle_days=cycle_days,
-        effective_from=date.fromisoformat(body.effective_from), created_by=actor.id,
+        room_id=rid, name=body.name, description=body.description,
+        cycle_days=cycle_days, effective_from=date.fromisoformat(body.effective_from),
+        is_active=False, created_by=actor.id,
     )
     db.add(t)
     await db.flush()
@@ -97,6 +98,21 @@ async def create_tpl(body: TemplateIn, db: AsyncSession = Depends(get_session), 
     return await _to_out(db, t)
 
 
+@router.patch("/{template_id}", response_model=TemplateOut)
+async def patch_tpl(template_id: int, body: TemplatePatch, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
+    t = await db.get(CycleTemplate, template_id)
+    if not t:
+        raise not_found("预设不存在")
+    ensure_room_access(actor, t.room_id)
+    if body.name is not None:
+        t.name = body.name
+    if body.description is not None:
+        t.description = body.description
+    await db.commit()
+    await db.refresh(t)
+    return await _to_out(db, t)
+
+
 from app.services.resort import resort_roster  # noqa: E402
 
 
@@ -104,78 +120,63 @@ from app.services.resort import resort_roster  # noqa: E402
 async def apply_template(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
     t = await db.get(CycleTemplate, template_id)
     if not t:
-        raise not_found("模板不存在")
+        raise not_found("预设不存在")
     ensure_room_access(actor, t.room_id)
-    conflicts = await resort_roster(db, t.room_id, t.effective_from, days=90)
+
+    actual_start = _clamp_start(t.effective_from)
+    conflicts = await resort_roster(db, t.room_id, actual_start, days=90, force_template_id=t.id)
+
+    # 激活这个预设，同机房其他全部停（和 resort 一起 commit）
+    await db.execute(
+        update(CycleTemplate).where(CycleTemplate.room_id == t.room_id).values(is_active=False)
+    )
+    t.is_active = True
+
     await db.commit()
-    return {"conflict_count": len(conflicts), "conflict_ids": [c.id for c in conflicts]}
+    return {"conflict_count": len(conflicts), "conflict_ids": [c.id for c in conflicts],
+            "actual_start": actual_start.isoformat()}
 
 
 @router.post("/{template_id}/apply-preview")
 async def apply_preview(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
-    """只读预览：返回影响面数字，不跑 resort_roster。"""
+    """只读预览：返回影响面数字和实际展开日期。"""
     t = await db.get(CycleTemplate, template_id)
     if not t:
-        raise not_found("模板不存在")
+        raise not_found("预设不存在")
     ensure_room_access(actor, t.room_id)
 
-    # 只读查询，不跑 resort_roster（避免 rollback/greenlet 坑）
-    start = t.effective_from
-    end = start + timedelta(days=89)
+    preset_start = t.effective_from
+    actual_start = _clamp_start(preset_start)
+    end = actual_start + timedelta(days=89)
 
     total_shifts = await db.execute(
         select(func.count()).select_from(DutyShift).where(
             DutyShift.room_id == t.room_id,
-            DutyShift.duty_date >= start,
+            DutyShift.duty_date >= actual_start,
             DutyShift.duty_date <= end,
         )
     )
     coverage_count = total_shifts.scalar() or 0
 
     return {
-        "effective_from": str(start),
+        "preset_effective_from": str(preset_start),
+        "actual_start": str(actual_start),
         "end_date": str(end),
-        "conflict_count": 0,  # preview 不跑完整 resort 逻辑，前端展示时降级
+        "skipped_past_days": (actual_start - preset_start).days,
+        "conflict_count": 0,
         "conflict_days": 0,
         "coverage_count": coverage_count,
     }
-
-
-@router.post("/{template_id}/disable", response_model=TemplateOut)
-async def disable_template(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
-    t = await db.get(CycleTemplate, template_id)
-    if not t:
-        raise not_found("模板不存在")
-    ensure_room_access(actor, t.room_id)
-    t.status = TemplateStatus.archived
-    await db.commit()
-    await db.refresh(t)
-    return await _to_out(db, t)
-
-
-@router.post("/{template_id}/enable", response_model=TemplateOut)
-async def enable_template(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
-    t = await db.get(CycleTemplate, template_id)
-    if not t:
-        raise not_found("模板不存在")
-    ensure_room_access(actor, t.room_id)
-    t.status = TemplateStatus.active
-    await db.commit()
-    await db.refresh(t)
-    return await _to_out(db, t)
 
 
 @router.delete("/{template_id}", status_code=204)
 async def delete_template(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
     t = await db.get(CycleTemplate, template_id)
     if not t:
-        raise not_found("模板不存在")
+        raise not_found("预设不存在")
     ensure_room_access(actor, t.room_id)
-    duty_count = await db.scalar(
-        select(func.count()).select_from(DutyShift).where(DutyShift.template_id == template_id)
-    ) or 0
-    if duty_count:
-        raise conflict(f"该模板已生成 {duty_count} 条排班记录，无法删除；可改为停用")
+    if t.is_active:
+        raise conflict("当前正在使用的预设不可删除，请先应用其他预设")
     await db.execute(
         CycleTemplateSlot.__table__.delete().where(CycleTemplateSlot.template_id == template_id)
     )
