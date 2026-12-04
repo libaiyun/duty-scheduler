@@ -111,6 +111,8 @@ export const api = {
   createTemplate: (payload: Record<string, unknown>) => http.post<TemplateOut>('/templates', payload).then((r) => r.data),
   applyTemplate: (templateId: number) =>
     http.post<{ conflict_count: number; conflict_ids: number[] }>(`/templates/${templateId}/apply`).then((r) => r.data),
+  applyTemplatePreview: (templateId: number) =>
+    http.post<{ effective_from: string; end_date: string; conflict_count: number; coverage_count: number; conflict_days: number }>(`/templates/${templateId}/apply-preview`).then((r) => r.data),
   disableTemplate: (id: number) => http.post<TemplateOut>(`/templates/${id}/disable`).then((r) => r.data),
   enableTemplate: (id: number) => http.post<TemplateOut>(`/templates/${id}/enable`).then((r) => r.data),
   deleteTemplate: (id: number) => http.delete(`/templates/${id}`).then((r) => r.data),

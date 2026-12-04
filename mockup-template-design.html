@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>排班配置方案对比 · A vs C</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, "PingFang SC", "Microsoft Yahei", sans-serif;
+    margin: 0; padding: 24px; background: #f5f7fa; color: #303133;
+  }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: #909399; font-size: 13px; margin-bottom: 20px; }
+  .tab-bar { display: flex; gap: 4px; margin-bottom: 16px; }
+  .tab {
+    padding: 8px 18px; border-radius: 6px; cursor: pointer;
+    background: #fff; border: 1px solid #dcdfe6; font-size: 14px;
+  }
+  .tab.active { background: #409eff; border-color: #409eff; color: #fff; font-weight: 600; }
+  .tab .badge {
+    display: inline-block; background: #f56c6c; color: #fff; font-size: 11px;
+    border-radius: 8px; padding: 0 6px; margin-left: 6px;
+  }
+  .tab.active .badge { background: #fff; color: #409eff; }
+
+  .panel { background: #fff; border-radius: 8px; padding: 20px; box-shadow: 0 2px 10px rgba(0,0,0,.04); }
+  .panel h2 { font-size: 16px; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; }
+  .panel h2 .tag {
+    font-size: 11px; padding: 2px 8px; border-radius: 4px;
+    font-weight: normal;
+  }
+  .panel-A .tag { background: #ecf5ff; color: #409eff; }
+  .panel-C .tag { background: #f0f9eb; color: #67c23a; }
+
+  /* ========== Option A ========== */
+  .shift-row {
+    border: 1px solid #ebeef5; border-radius: 8px; padding: 14px; margin-bottom: 12px;
+  }
+  .shift-head {
+    display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;
+  }
+  .shift-title {
+    font-weight: 600; display: flex; align-items: center; gap: 10px;
+  }
+  .color-dot { width: 12px; height: 12px; border-radius: 50%; }
+  .mode-switch { display: flex; gap: 2px; border: 1px solid #dcdfe6; border-radius: 6px; overflow: hidden; }
+  .mode-btn {
+    padding: 4px 12px; font-size: 12px; background: #fff; border: none; cursor: pointer;
+  }
+  .mode-btn.active { background: #409eff; color: #fff; }
+
+  /* 序列模式 */
+  .seq-wrap { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .seq-slot {
+    background: #ecf5ff; border: 1px dashed #409eff; border-radius: 6px;
+    padding: 6px 10px; font-size: 13px; cursor: pointer; min-width: 110px; text-align: center;
+  }
+  .seq-slot.filled { background: #f0f9eb; border-style: solid; border-color: #67c23a; }
+  .seq-slot.empty { background: #f5f7fa; border-style: dashed; border-color: #c0c4cc; color: #909399; }
+  .seq-plus {
+    padding: 6px 10px; border: 1px dashed #c0c4cc; border-radius: 6px; color: #909399;
+    cursor: pointer; background: #fff; font-size: 13px;
+  }
+  .preview { margin-top: 12px; font-size: 12px; color: #909399; }
+  .preview code { background: #f5f7fa; padding: 2px 6px; border-radius: 4px; color: #606266; font-family: Consolas, monospace; }
+
+  /* 逐日模式 */
+  .daily-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .daily-table th, .daily-table td {
+    border: 1px solid #ebeef5; padding: 6px 8px; text-align: center;
+  }
+  .daily-table th { background: #fafafa; font-weight: 500; color: #606266; width: 64px; }
+  .cell-picker {
+    background: #fff; border: 1px solid #dcdfe6; border-radius: 4px;
+    padding: 4px 8px; font-size: 12px; cursor: pointer; min-width: 60px;
+  }
+  .cell-picker.filled { background: #f0f9eb; border-color: #67c23a; color: #67c23a; font-weight: 600; }
+  .cell-picker.empty { background: #fafafa; color: #c0c4cc; }
+
+  /* ========== Option C ========== */
+  .panel-C .shift-row { border-color: #e1f3d8; background: #fafcfa; }
+  .panel-C .seq-slot.filled { background: #ecf5ff; border-color: #409eff; color: #409eff; font-weight: 600; }
+  .panel-C .hint {
+    font-size: 12px; color: #909399; background: #f5f7fa; border-radius: 4px;
+    padding: 8px 12px; margin-top: 8px;
+  }
+
+  /* 结果对比 */
+  .result {
+    margin-top: 24px; background: #fff; border-radius: 8px; padding: 20px;
+    box-shadow: 0 2px 10px rgba(0,0,0,.04);
+  }
+  .result h2 { font-size: 15px; margin: 0 0 12px; }
+  .result-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .result-table th, .result-table td {
+    border: 1px solid #ebeef5; padding: 8px 12px; text-align: center;
+  }
+  .result-table th { background: #fafafa; font-weight: 500; color: #606266; }
+  .chip {
+    display: inline-block; background: #ecf5ff; color: #409eff; padding: 2px 8px;
+    border-radius: 10px; margin: 1px; font-size: 12px;
+  }
+  .note {
+    margin-top: 16px; padding: 12px 16px; border-left: 3px solid #e6a23c; background: #fdf6ec;
+    font-size: 13px; color: #606266; line-height: 1.7;
+  }
+</style>
+</head>
+<body>
+
+<h1>方案 A vs C · 机房1 配置体验</h1>
+<div class="sub">机房1 早班3组循环 · 中班混合4种组合 · 晚班3组循环，共 10 人，循环 12 天</div>
+
+<div class="tab-bar">
+  <div class="tab active" onclick="switchTab('A')">方案 A：按班次选模式 <span class="badge">推荐</span></div>
+  <div class="tab" onclick="switchTab('C')">方案 C：全部序列模式</div>
+</div>
+
+<!-- ========== OPTION A ========== -->
+<div class="panel panel-A" id="panel-A">
+  <h2>方案 A：每个班次独立选择「序列模式」或「逐日模式」
+    <span class="tag">灵活：规整班次写序列，不规整班次逐日填</span>
+  </h2>
+
+  <div class="shift-row" id="A早班">
+    <div class="shift-head">
+      <div class="shift-title"><span class="color-dot" style="background:#409eff"></span>早班（3组上1休2，需求2人/班）</div>
+      <div class="mode-switch">
+        <button class="mode-btn active">序列模式</button>
+        <button class="mode-btn">逐日模式</button>
+      </div>
+    </div>
+    <div class="seq-wrap">
+      <div class="seq-slot filled">A1 A2</div>
+      <div class="seq-slot filled">B1 B2</div>
+      <div class="seq-slot filled">C1 C2</div>
+      <div class="seq-plus">+ 加一组</div>
+    </div>
+    <div class="preview">
+      将按 3 项序列循环展开 12 天：<code>A1A2, B1B2, C1C2, A1A2, B1B2, C1C2, ...（共12格）</code>
+      · <b>人工填写 3 次</b>（不是 12 次）
+    </div>
+  </div>
+
+  <div class="shift-row" id="A中班">
+    <div class="shift-head">
+      <div class="shift-title"><span class="color-dot" style="background:#67c23a"></span>中班（混合组合，需求2人/班）</div>
+      <div class="mode-switch">
+        <button class="mode-btn">序列模式</button>
+        <button class="mode-btn active">逐日模式</button>
+      </div>
+    </div>
+    <table class="daily-table">
+      <tr>
+        <th>第1天</th><td><button class="cell-picker filled">D1 F1</button></td>
+        <th>第2天</th><td><button class="cell-picker filled">D1 D2</button></td>
+        <th>第3天</th><td><button class="cell-picker filled">D2 F1</button></td>
+        <th>第4天</th><td><button class="cell-picker filled">D2 F2</button></td>
+      </tr>
+      <tr>
+        <th>第5天</th><td><button class="cell-picker empty">+ 选人</button></td>
+        <th>第6天</th><td><button class="cell-picker empty">+ 选人</button></td>
+        <th>第7天</th><td><button class="cell-picker empty">+ 选人</button></td>
+        <th>第8天</th><td><button class="cell-picker empty">+ 选人</button></td>
+      </tr>
+      <tr>
+        <th>第9天</th><td><button class="cell-picker empty">+ 选人</button></td>
+        <th>第10天</th><td><button class="cell-picker empty">+ 选人</button></td>
+        <th>第11天</th><td><button class="cell-picker empty">+ 选人</button></td>
+        <th>第12天</th><td><button class="cell-picker empty">+ 选人</button></td>
+      </tr>
+    </table>
+    <div class="preview" style="margin-top:10px">人工填写 12 次（因为中班没有规律，必须逐日）</div>
+  </div>
+
+  <div class="shift-row" id="A晚班">
+    <div class="shift-head">
+      <div class="shift-title"><span class="color-dot" style="background:#e6a23c"></span>晚班（3组上1休2，需求2人/班）</div>
+      <div class="mode-switch">
+        <button class="mode-btn active">序列模式</button>
+        <button class="mode-btn">逐日模式</button>
+      </div>
+    </div>
+    <div class="seq-wrap">
+      <div class="seq-slot filled">B1 B2</div>
+      <div class="seq-slot filled">C1 C2</div>
+      <div class="seq-slot filled">A1 A2</div>
+      <div class="seq-plus">+ 加一组</div>
+    </div>
+    <div class="preview">
+      将按 3 项序列循环展开 12 天：<code>B1B2, C1C2, A1A2, B1B2, C1C2, A1A2, ...（共12格）</code>
+      · <b>人工填写 3 次</b>
+    </div>
+  </div>
+
+  <div class="note">
+    <b>总计：点击选择 3 + 12 + 3 = 18 次</b><br>
+    机房1 共 18 次。机房2/3（全规整 5 组序列 × 3 班次）共 5+5+5 = 15 次——不管循环 12 天还是 30 天，都是填那 15 个。
+    <br>中班虽然"逐日模式"填 12 次，但这是因为它真的没有规律，不是交互问题。
+  </div>
+</div>
+
+<!-- ========== OPTION C ========== -->
+<div class="panel panel-C" id="panel-C" style="display:none">
+  <h2>方案 C：所有班次统一「序列模式」
+    <span class="tag">最简单：每个班次写一个序列</span>
+  </h2>
+
+  <div class="shift-row" id="C早班">
+    <div class="shift-head">
+      <div class="shift-title"><span class="color-dot" style="background:#409eff"></span>早班（3组）</div>
+    </div>
+    <div class="seq-wrap">
+      <div class="seq-slot filled">A1 A2</div>
+      <div class="seq-slot filled">B1 B2</div>
+      <div class="seq-slot filled">C1 C2</div>
+      <div class="seq-plus">+ 加一组</div>
+    </div>
+    <div class="preview">展开：<code>A1A2, B1B2, C1C2, A1A2, B1B2, C1C2, ...</code>（12格）</div>
+  </div>
+
+  <div class="shift-row" id="C中班">
+    <div class="shift-head">
+      <div class="shift-title"><span class="color-dot" style="background:#67c23a"></span>中班（4种组合）</div>
+    </div>
+    <div class="seq-wrap">
+      <div class="seq-slot filled">D1 F1</div>
+      <div class="seq-slot filled">D1 D2</div>
+      <div class="seq-slot filled">D2 F1</div>
+      <div class="seq-slot filled">D2 F2</div>
+      <div class="seq-plus">+ 加一组</div>
+    </div>
+    <div class="hint">
+      ⚠ 语义有点绕——这里的"组"不是固定班组，只是把 4 种组合碰巧串成一个序列。
+      下次要加"某天 D1D2 + F1F2 临时调岗"这种例外，改不了序列，还是得整条版本重编。
+    </div>
+    <div class="preview" style="margin-top:10px">展开：<code>D1F1, D1D2, D2F1, D2F2, D1F1, D1D2, ...</code>（12格）</div>
+  </div>
+
+  <div class="shift-row" id="C晚班">
+    <div class="shift-head">
+      <div class="shift-title"><span class="color-dot" style="background:#e6a23c"></span>晚班（3组）</div>
+    </div>
+    <div class="seq-wrap">
+      <div class="seq-slot filled">B1 B2</div>
+      <div class="seq-slot filled">C1 C2</div>
+      <div class="seq-slot filled">A1 A2</div>
+      <div class="seq-plus">+ 加一组</div>
+    </div>
+    <div class="preview">展开：<code>B1B2, C1C2, A1A2, B1B2, C1C2, A1A2, ...</code>（12格）</div>
+  </div>
+
+  <div class="note">
+    <b>总计：点击选择 3 + 4 + 3 = 10 次</b>（更省）<br>
+    但中班的"序列"语义不清晰——D1F1/D1D2/D2F1/D2F2 只是 4 种组合，不是 4 个固定班组循环。
+    哪天要例外处理，序列模式搞不定，只能重编整条。
+  </div>
+</div>
+
+<!-- ========== 生成结果 ========== -->
+<div class="result">
+  <h2>展开结果对比（机房1，循环12天）</h2>
+  <table class="result-table">
+    <tr>
+      <th style="width:56px">天</th>
+      <th style="background:#ecf5ff;color:#409eff">早班</th>
+      <th style="background:#f0f9eb;color:#67c23a">中班</th>
+      <th style="background:#fdf6ec;color:#e6a23c">晚班</th>
+    </tr>
+    <tr><td>1</td><td><span class="chip">A1A2</span></td><td><span class="chip">D1F1</span></td><td><span class="chip">B1B2</span></td></tr>
+    <tr><td>2</td><td><span class="chip">B1B2</span></td><td><span class="chip">D1D2</span></td><td><span class="chip">C1C2</span></td></tr>
+    <tr><td>3</td><td><span class="chip">C1C2</span></td><td><span class="chip">D2F1</span></td><td><span class="chip">A1A2</span></td></tr>
+    <tr><td>4</td><td><span class="chip">A1A2</span></td><td><span class="chip">D2F2</span></td><td><span class="chip">B1B2</span></td></tr>
+    <tr><td>5</td><td><span class="chip">B1B2</span></td><td><span class="chip">D1F1</span></td><td><span class="chip">C1C2</span></td></tr>
+    <tr><td>6</td><td><span class="chip">C1C2</span></td><td><span class="chip">D1D2</span></td><td><span class="chip">A1A2</span></td></tr>
+    <tr><td>7</td><td><span class="chip">A1A2</span></td><td><span class="chip">D2F1</span></td><td><span class="chip">B1B2</span></td></tr>
+    <tr><td>8</td><td><span class="chip">B1B2</span></td><td><span class="chip">D2F2</span></td><td><span class="chip">C1C2</span></td></tr>
+    <tr><td>9</td><td><span class="chip">C1C2</span></td><td><span class="chip">D1F1</span></td><td><span class="chip">A1A2</span></td></tr>
+    <tr><td>10</td><td><span class="chip">A1A2</span></td><td><span class="chip">D1D2</span></td><td><span class="chip">B1B2</span></td></tr>
+    <tr><td>11</td><td><span class="chip">B1B2</span></td><td><span class="chip">D2F1</span></td><td><span class="chip">C1C2</span></td></tr>
+    <tr><td>12</td><td><span class="chip">C1C2</span></td><td><span class="chip">D2F2</span></td><td><span class="chip">A1A2</span></td></tr>
+  </table>
+  <div class="note" style="margin-top:16px">
+    <b>结果一样，但配置方式不同：</b><br>
+    方案 A 的优势在于——当机房1 中班某天需要临时换成 "D1D2 固定班组" 时，只需要改那一个单元格；方案 C 改不了序列中的某一项，整条 4 项都得重编。<br>
+    反过来，方案 C 配置次数更少（10 vs 18），但只适合"真的全规整"的机房（机房2/3）。
+  </div>
+</div>
+
+<script>
+function switchTab(tab) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  event.target.classList.add('active');
+  document.getElementById('panel-A').style.display = tab === 'A' ? '' : 'none';
+  document.getElementById('panel-C').style.display = tab === 'C' ? '' : 'none';
+}
+</script>
+</body>
+</html>

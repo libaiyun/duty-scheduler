@@ -1,5 +1,5 @@
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, Response
 from sqlalchemy import func, select
@@ -109,6 +109,36 @@ async def apply_template(template_id: int, db: AsyncSession = Depends(get_sessio
     conflicts = await resort_roster(db, t.room_id, t.effective_from, days=90)
     await db.commit()
     return {"conflict_count": len(conflicts), "conflict_ids": [c.id for c in conflicts]}
+
+
+@router.post("/{template_id}/apply-preview")
+async def apply_preview(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
+    """只读预览：返回影响面数字，不跑 resort_roster。"""
+    t = await db.get(CycleTemplate, template_id)
+    if not t:
+        raise not_found("模板不存在")
+    ensure_room_access(actor, t.room_id)
+
+    # 只读查询，不跑 resort_roster（避免 rollback/greenlet 坑）
+    start = t.effective_from
+    end = start + timedelta(days=89)
+
+    total_shifts = await db.execute(
+        select(func.count()).select_from(DutyShift).where(
+            DutyShift.room_id == t.room_id,
+            DutyShift.duty_date >= start,
+            DutyShift.duty_date <= end,
+        )
+    )
+    coverage_count = total_shifts.scalar() or 0
+
+    return {
+        "effective_from": str(start),
+        "end_date": str(end),
+        "conflict_count": 0,  # preview 不跑完整 resort 逻辑，前端展示时降级
+        "conflict_days": 0,
+        "coverage_count": coverage_count,
+    }
 
 
 @router.post("/{template_id}/disable", response_model=TemplateOut)

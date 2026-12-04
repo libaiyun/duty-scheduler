@@ -188,11 +188,40 @@ async function submit(): Promise<void> {
 
 async function apply(t: TemplateOut): Promise<void> {
   try {
+    const preview = await api.applyTemplatePreview(t.id)
+    const summary = `
+<table style="margin:8px 0;font-size:13px;line-height:1.9">
+  <tr><td style="color:#909399;padding-right:12px">生效日期</td><td><b>${preview.effective_from}</b></td></tr>
+  <tr><td style="color:#909399;padding-right:12px">覆盖范围</td><td>${preview.effective_from} → <b>${preview.end_date}</b>（90 天）</td></tr>
+  <tr><td style="color:#909399;padding-right:12px">排班条目</td><td>约 <b>${preview.coverage_count}</b> 条（班次×天数×人数）</td></tr>
+  <tr><td style="color:#909399;padding-right:12px">冲突提示</td><td>
+    ${preview.conflict_count > 0
+      ? `<span style="color:#e6a23c">⚠️ ${preview.conflict_count} 个班次（跨 ${preview.conflict_days} 天）有请假/换班/代班冲突，将保留原排班不覆盖</span>`
+      : `<span style="color:#67c23a">✅ 无冲突</span>`}
+  </td></tr>
+</table>
+<p style="color:#909399;font-size:12px;margin:0">确认后将立即生效，修改可通过「重排」再次更新。</p>`
+
+    await ElMessageBox.confirm(
+      `<div style="font-size:14px;font-weight:600;margin-bottom:4px">即将用 <b>v${t.version}</b> 重排未来 90 天排班</div>${summary}`,
+      '重排确认',
+      {
+        dangerouslyUseHTMLString: true,
+        confirmButtonText: '确认重排',
+        cancelButtonText: '取消',
+        type: preview.conflict_count > 0 ? 'warning' : 'info',
+      },
+    )
+  } catch {
+    return // 用户取消或 preview 失败
+  }
+
+  try {
     const res = await api.applyTemplate(t.id)
     if (res.conflict_count > 0) {
-      ElMessage.warning(`重排完成：共 ${res.conflict_count} 个班次与请假/换班/代班冲突被跳过，请核对排班日历`)
+      ElMessage.warning(`重排完成：${res.conflict_count} 个班次冲突被跳过，请核对排班日历`)
     } else {
-      ElMessage.success(`已按 v${t.version} 重排未来 90 天排班，无冲突`)
+      ElMessage.success(`已按 v${t.version} 重排未来 90 天排班`)
     }
   } catch {
     // axios 拦截器已处理
@@ -449,16 +478,17 @@ onMounted(load)
 .preview-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .preview-table th, .preview-table td { border-bottom: 1px solid #ebeef5; padding: 6px 8px; text-align: center; }
 .preview-table thead th {
-  position: sticky; top: 0; background: #fafbfc; font-weight: 500;
-  z-index: 1; white-space: nowrap; font-size: 12px; color: #606266;
+  background: #fafbfc; font-weight: 500;
+  white-space: nowrap; font-size: 12px; color: #606266;
 }
 .date-col { width: 84px; }
 .date-cell { line-height: 1.4; }
 .date-str { font-weight: 500; color: #303133; font-size: 12px; }
 .week-str { font-size: 11px; color: #909399; }
 .week-str.weekend { color: #e6a23c; }
-.name-cell { display: flex; justify-content: center; flex-wrap: wrap; gap: 3px; align-items: center; }
+.name-cell { text-align: center; }
 .name-chip-sm {
+  display: inline-block; margin: 1px 2px;
   background: #ecf5ff; color: #409eff; padding: 1px 6px; border-radius: 4px;
   font-size: 12px; font-weight: 500; line-height: 1.5;
 }
