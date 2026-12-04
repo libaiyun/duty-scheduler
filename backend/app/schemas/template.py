@@ -22,7 +22,7 @@ class TemplatePatch(BaseModel):
     name: str | None = Field(default=None, max_length=80)
     description: str | None = Field(default=None, max_length=200)
     effective_from: str | None = Field(default=None)
-    shifts: list[ShiftSequenceIn] | None = Field(default=None, description="如果传了，整体重写该预设的序列")
+    shifts: list[ShiftSequenceIn] | None = Field(default=None, description="如果传了，整体重写该模板的序列")
 
 
 class ShiftSequenceOut(BaseModel):

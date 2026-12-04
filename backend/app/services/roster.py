@@ -7,7 +7,7 @@ from app.models import CycleTemplate, CycleTemplateSlot, DutyShift, ShiftDefinit
 
 
 async def active_template_for(db: AsyncSession, room_id: int, duty_date: date) -> CycleTemplate | None:
-    """找该机房 is_active=true 且 effective_from <= duty_date 的最新预设。"""
+    """找该机房 is_active=true 且 effective_from <= duty_date 的最新模板。"""
     stmt = (
         select(CycleTemplate)
         .where(

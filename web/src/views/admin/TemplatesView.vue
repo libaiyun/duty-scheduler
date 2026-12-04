@@ -183,7 +183,7 @@ function allFilled(): string | null {
 
 async function submit(): Promise<void> {
   if (!nameInput.value.trim()) {
-    ElMessage.warning('请填写预设名称')
+    ElMessage.warning('请填写模板名称')
     return
   }
   const missing = allFilled()
@@ -204,7 +204,7 @@ async function submit(): Promise<void> {
         effective_from: effectiveFrom.value,
         shifts: shiftsPayload,
       })
-      ElMessage.success('预设已更新')
+      ElMessage.success('模板已更新')
     } else {
       await api.createTemplate({
         name: nameInput.value.trim(),
@@ -212,7 +212,7 @@ async function submit(): Promise<void> {
         effective_from: effectiveFrom.value,
         shifts: shiftsPayload,
       })
-      ElMessage.success('预设已创建')
+      ElMessage.success('模板已创建')
     }
   } catch {
     return
@@ -225,11 +225,11 @@ async function apply(t: TemplateOut): Promise<void> {
   try {
     const preview = await api.applyTemplatePreview(t.id)
     const skippedNote = preview.skipped_past_days > 0
-      ? `<span style="color:#909399;font-size:12px;margin-left:8px">（预设生效日 ${preview.preset_effective_from}，跳过已过 ${preview.skipped_past_days} 天）</span>`
+      ? `<span style="color:#909399;font-size:12px;margin-left:8px">（模板生效日 ${preview.preset_effective_from}，跳过已过 ${preview.skipped_past_days} 天）</span>`
       : ''
     const summary = `
 <table style="margin:8px 0;font-size:13px;line-height:1.9">
-  <tr><td style="color:#909399;padding-right:12px">预设生效</td><td><b>${preview.preset_effective_from}</b>${skippedNote}</td></tr>
+  <tr><td style="color:#909399;padding-right:12px">模板生效</td><td><b>${preview.preset_effective_from}</b>${skippedNote}</td></tr>
   <tr><td style="color:#909399;padding-right:12px">实际展开</td><td>${preview.actual_start} → <b>${preview.end_date}</b>（90 天）</td></tr>
   <tr><td style="color:#909399;padding-right:12px">排班条目</td><td>约 <b>${preview.coverage_count}</b> 条</td></tr>
   <tr><td style="color:#909399;padding-right:12px">冲突提示</td><td>
@@ -238,10 +238,10 @@ async function apply(t: TemplateOut): Promise<void> {
       : `<span style="color:#67c23a">✅ 无冲突</span>`}
   </td></tr>
 </table>
-<p style="color:#909399;font-size:12px;margin:0">确认后将立即生效，原当前使用中的预设自动停用。</p>`
+<p style="color:#909399;font-size:12px;margin:0">确认后将立即生效，原当前使用中的模板自动停用。</p>`
 
     await ElMessageBox.confirm(
-      `<div style="font-size:14px;font-weight:600;margin-bottom:4px">即将应用预设 <b>「${t.name}」</b> 并覆盖未来排班</div>${summary}`,
+      `<div style="font-size:14px;font-weight:600;margin-bottom:4px">即将应用模板 <b>「${t.name}」</b> 并覆盖未来排班</div>${summary}`,
       '重排确认',
       {
         dangerouslyUseHTMLString: true,
@@ -274,14 +274,14 @@ async function remove(t: TemplateOut): Promise<void> {
   try {
     if (t.is_active) {
       await ElMessageBox.confirm(
-        `「${t.name}」当前正在使用中，删除前请先应用其他预设。确定要删除吗？`,
-        '删除预设',
+        `「${t.name}」当前正在使用中，删除前请先应用其他模板。确定要删除吗？`,
+        '删除模板',
         { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
       )
     } else {
       await ElMessageBox.confirm(
-        `确定删除预设「${t.name}」吗？此操作不可恢复。`,
-        '删除预设',
+        `确定删除模板「${t.name}」吗？此操作不可恢复。`,
+        '删除模板',
         { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
       )
     }
@@ -312,11 +312,11 @@ onMounted(load)
 <template>
   <div class="page">
     <div class="page-title">
-      <h3>排班预设</h3>
-      <el-button type="primary" @click="openCreate">新建预设</el-button>
+      <h3>排班模板</h3>
+      <el-button type="primary" @click="openCreate">新建模板</el-button>
     </div>
 
-    <el-empty v-if="!templates.length" description="暂无预设，点击右上角新建" />
+    <el-empty v-if="!templates.length" description="暂无模板，点击右上角新建" />
 
     <el-card v-for="t in templates" :key="t.id" class="tpl">
       <div class="head">
@@ -362,14 +362,14 @@ onMounted(load)
     <!-- 新建 / 复制 对话框 -->
     <el-dialog
       v-model="dialog"
-      :title="mode === 'create' ? '新建预设' : mode === 'edit' ? '编辑预设' : `复制预设 ${sourceLabel ? '· ' + sourceLabel : ''}`"
+      :title="mode === 'create' ? '新建模板' : mode === 'edit' ? '编辑模板' : `复制模板 ${sourceLabel ? '· ' + sourceLabel : ''}`"
       width="960px"
       top="3vh"
     >
       <el-tabs v-model="activeTab" class="dialog-tabs">
         <el-tab-pane label="序列配置" name="config">
           <el-form label-width="90px" inline>
-            <el-form-item label="预设名称" required>
+            <el-form-item label="模板名称" required>
               <el-input v-model="nameInput" placeholder="如：常规排班、春节模式" maxlength="80" style="width:220px" />
             </el-form-item>
             <el-form-item label="描述">

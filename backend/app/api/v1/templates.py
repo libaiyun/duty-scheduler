@@ -72,7 +72,7 @@ async def list_templates(room_id: int | None = None, db: AsyncSession = Depends(
 async def get_template(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
     t = await db.get(CycleTemplate, template_id)
     if not t:
-        raise not_found("预设不存在")
+        raise not_found("模板不存在")
     ensure_room_access(actor, t.room_id)
     return await _to_out(db, t)
 
@@ -102,7 +102,7 @@ async def create_tpl(body: TemplateIn, db: AsyncSession = Depends(get_session), 
 async def patch_tpl(template_id: int, body: TemplatePatch, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
     t = await db.get(CycleTemplate, template_id)
     if not t:
-        raise not_found("预设不存在")
+        raise not_found("模板不存在")
     ensure_room_access(actor, t.room_id)
     if body.name is not None:
         t.name = body.name
@@ -130,13 +130,13 @@ from app.services.resort import resort_roster  # noqa: E402
 async def apply_template(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
     t = await db.get(CycleTemplate, template_id)
     if not t:
-        raise not_found("预设不存在")
+        raise not_found("模板不存在")
     ensure_room_access(actor, t.room_id)
 
     actual_start = _clamp_start(t.effective_from)
     conflicts = await resort_roster(db, t.room_id, actual_start, days=90, force_template_id=t.id)
 
-    # 激活这个预设，同机房其他全部停（和 resort 一起 commit）
+    # 激活这个模板，同机房其他全部停（和 resort 一起 commit）
     await db.execute(
         update(CycleTemplate).where(CycleTemplate.room_id == t.room_id).values(is_active=False)
     )
@@ -152,7 +152,7 @@ async def apply_preview(template_id: int, db: AsyncSession = Depends(get_session
     """只读预览：返回影响面数字和实际展开日期。"""
     t = await db.get(CycleTemplate, template_id)
     if not t:
-        raise not_found("预设不存在")
+        raise not_found("模板不存在")
     ensure_room_access(actor, t.room_id)
 
     preset_start = t.effective_from
@@ -183,10 +183,10 @@ async def apply_preview(template_id: int, db: AsyncSession = Depends(get_session
 async def delete_template(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
     t = await db.get(CycleTemplate, template_id)
     if not t:
-        raise not_found("预设不存在")
+        raise not_found("模板不存在")
     ensure_room_access(actor, t.room_id)
     if t.is_active:
-        raise conflict("当前正在使用的预设不可删除，请先应用其他预设")
+        raise conflict("当前正在使用的模板不可删除，请先应用其他模板")
     await db.execute(
         CycleTemplateSlot.__table__.delete().where(CycleTemplateSlot.template_id == template_id)
     )

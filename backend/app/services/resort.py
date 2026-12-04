@@ -39,7 +39,7 @@ async def resort_roster(db: AsyncSession, room_id: int, start: date, days: int =
                         force_template_id: int | None = None) -> list[DutyShift]:
     """按当前生效模板对 [start, start+days) 增量对账，返回被标记冲突的排班行。
     
-    force_template_id: 如果传了，强制用这个预设排所有天（忽略日期匹配）。
+    force_template_id: 如果传了，强制用这个模板排所有天（忽略日期匹配）。
     """
     conflicts: list[DutyShift] = []
     forced_tpl: CycleTemplate | None = None
