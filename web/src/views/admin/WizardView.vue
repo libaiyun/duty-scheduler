@@ -36,7 +36,9 @@ async function load(): Promise<void> {
     const [shifts, persons, tpls] = await Promise.all([api.shifts(), api.persons(), api.templates()])
     counts.value = { shifts: shifts.length, persons: persons.length, templates: tpls.length }
     templates.value = tpls
-    chosen.value = tpls.find((t) => t.is_active)?.id ?? null
+    // 默认选 effective_from 最新的模板（模板是日期链）
+    const sorted = [...tpls].sort((a, b) => b.effective_from.localeCompare(a.effective_from))
+    chosen.value = sorted[0]?.id ?? null
     step.value = 1
   }
 }

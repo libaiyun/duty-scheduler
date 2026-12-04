@@ -62,8 +62,8 @@ class CycleTemplate(Base, TimestampMixin):
     description: Mapped[str | None] = mapped_column(String(200), nullable=True)
     cycle_days: Mapped[int] = mapped_column(Integer)  # LCM 自动计算，只读展示
     effective_from: Mapped[date] = mapped_column(Date)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=False)  # 同机房唯一 true
-    roster_in_sync: Mapped[bool] = mapped_column(Boolean, default=True)  # false 表示模板被改过但还没重排
+    # 模板 = 排班次的配方，effective_from 决定它在日期链里的位置（expand_roster 取 <= duty_date 且最大的那个）
+    # 不再有 is_active 概念——apply 只是把 DutyShift 覆盖了，模板状态不自动切换
     created_by: Mapped[int | None] = mapped_column(ForeignKey("persons.id"), nullable=True)
 
 

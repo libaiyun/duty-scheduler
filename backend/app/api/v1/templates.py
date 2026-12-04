@@ -47,7 +47,7 @@ async def _to_out(db: AsyncSession, t: CycleTemplate) -> TemplateOut:
     return TemplateOut(
         id=t.id, room_id=t.room_id, name=t.name, description=t.description,
         cycle_days=t.cycle_days, effective_from=t.effective_from.isoformat(),
-        is_active=t.is_active, roster_in_sync=t.roster_in_sync, created_by=t.created_by,
+        created_by=t.created_by,
         shifts=shifts_out,
     )
 
@@ -61,7 +61,7 @@ def _clamp_start(effective_from: date) -> date:
 @router.get("", response_model=list[TemplateOut])
 async def list_templates(room_id: int | None = None, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
     rid = resolve_room(actor, room_id)
-    stmt = select(CycleTemplate).order_by(CycleTemplate.is_active.desc(), CycleTemplate.id.desc())
+    stmt = select(CycleTemplate).order_by(CycleTemplate.effective_from.desc(), CycleTemplate.id.desc())
     if rid is not None:
         stmt = stmt.where(CycleTemplate.room_id == rid)
     temps = (await db.execute(stmt)).scalars().all()
@@ -85,7 +85,7 @@ async def create_tpl(body: TemplateIn, db: AsyncSession = Depends(get_session), 
     t = CycleTemplate(
         room_id=rid, name=body.name, description=body.description,
         cycle_days=cycle_days, effective_from=date.fromisoformat(body.effective_from),
-        is_active=False, created_by=actor.id,
+        created_by=actor.id,
     )
     db.add(t)
     await db.flush()
@@ -118,7 +118,6 @@ async def patch_tpl(template_id: int, body: TemplatePatch, db: AsyncSession = De
             s.template_id = t.id
             db.add(s)
         t.cycle_days = cycle_days
-        t.roster_in_sync = False  # 序列改了但排班没重排 → 标记不同步
     await db.commit()
     await db.refresh(t)
     return await _to_out(db, t)
@@ -129,6 +128,7 @@ from app.services.resort import resort_roster  # noqa: E402
 
 @router.post("/{template_id}/apply")
 async def apply_template(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
+    """用这个模板重排 DutyShift（覆盖 actual_start 起 90 天）。模板只作为配方，不自动切换 is_active。"""
     t = await db.get(CycleTemplate, template_id)
     if not t:
         raise not_found("模板不存在")
@@ -136,14 +136,7 @@ async def apply_template(template_id: int, db: AsyncSession = Depends(get_sessio
 
     actual_start = _clamp_start(t.effective_from)
     conflicts = await resort_roster(db, t.room_id, actual_start, days=90, force_template_id=t.id)
-
-    # 激活这个模板，同机房其他全部停（和 resort 一起 commit）
-    await db.execute(
-        update(CycleTemplate).where(CycleTemplate.room_id == t.room_id).values(is_active=False)
-    )
-    t.is_active = True
-    t.roster_in_sync = True  # 重排完 = 模板和排班同步
-
+    # 注意：不再改模板状态——模板是配方，apply 只管覆盖 DutyShift
     await db.commit()
     return {"conflict_count": len(conflicts), "conflict_ids": [c.id for c in conflicts],
             "actual_start": actual_start.isoformat()}
@@ -187,8 +180,6 @@ async def delete_template(template_id: int, db: AsyncSession = Depends(get_sessi
     if not t:
         raise not_found("模板不存在")
     ensure_room_access(actor, t.room_id)
-    if t.is_active:
-        raise conflict("当前正在使用的模板不可删除，请先应用其他模板")
     await db.execute(
         CycleTemplateSlot.__table__.delete().where(CycleTemplateSlot.template_id == template_id)
     )

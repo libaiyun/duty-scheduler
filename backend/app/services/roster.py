@@ -7,12 +7,11 @@ from app.models import CycleTemplate, CycleTemplateSlot, DutyShift, ShiftDefinit
 
 
 async def active_template_for(db: AsyncSession, room_id: int, duty_date: date) -> CycleTemplate | None:
-    """找该机房 is_active=true 且 effective_from <= duty_date 的最新模板。"""
+    """找该机房 effective_from <= duty_date 且最大的模板（模板按 effective_from 形成日期链，无 is_active）。"""
     stmt = (
         select(CycleTemplate)
         .where(
             CycleTemplate.room_id == room_id,
-            CycleTemplate.is_active.is_(True),
             CycleTemplate.effective_from <= duty_date,
         )
         .order_by(CycleTemplate.effective_from.desc(), CycleTemplate.id.desc())

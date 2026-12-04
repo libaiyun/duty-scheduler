@@ -238,7 +238,7 @@ async function apply(t: TemplateOut): Promise<void> {
       : `<span style="color:#67c23a">✅ 无冲突</span>`}
   </td></tr>
 </table>
-<p style="color:#909399;font-size:12px;margin:0">确认后将立即生效，原当前使用中的模板自动停用。</p>`
+<p style="color:#909399;font-size:12px;margin:0">确认后将覆盖未来 90 天排班。模板本身不会改变。</p>`
 
     await ElMessageBox.confirm(
       `<div style="font-size:14px;font-weight:600;margin-bottom:4px">即将应用模板 <b>「${t.name}」</b> 并覆盖未来排班</div>${summary}`,
@@ -272,19 +272,11 @@ async function apply(t: TemplateOut): Promise<void> {
 
 async function remove(t: TemplateOut): Promise<void> {
   try {
-    if (t.is_active) {
-      await ElMessageBox.confirm(
-        `「${t.name}」当前正在使用中，删除前请先应用其他模板。确定要删除吗？`,
-        '删除模板',
-        { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-      )
-    } else {
-      await ElMessageBox.confirm(
-        `确定删除模板「${t.name}」吗？此操作不可恢复。`,
-        '删除模板',
-        { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-      )
-    }
+    await ElMessageBox.confirm(
+      `确定删除模板「${t.name}」吗？此操作不可恢复。已排好的班次不会受到影响。`,
+      '删除模板',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
   } catch {
     return
   }
@@ -322,8 +314,6 @@ onMounted(load)
       <div class="head">
         <div class="meta">
           <span class="preset-name">{{ t.name }}</span>
-          <el-tag v-if="t.is_active" type="success" size="small" effect="dark">✓ 当前使用中</el-tag>
-          <el-tag v-if="t.is_active && !t.roster_in_sync" type="warning" size="small" effect="dark" title="模板已修改，排班未同步">⚠️ 待重排</el-tag>
           <span class="dim">循环周期 {{ t.cycle_days }} 天 · 生效 {{ t.effective_from }}</span>
         </div>
         <div class="ops">
