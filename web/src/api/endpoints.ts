@@ -109,7 +109,11 @@ export const api = {
 
   templates: (roomId?: number) => http.get<TemplateOut[]>('/templates', { params: { room_id: roomId } }).then((r) => r.data),
   createTemplate: (payload: Record<string, unknown>) => http.post<TemplateOut>('/templates', payload).then((r) => r.data),
-  applyTemplate: (templateId: number) => http.post(`/templates/${templateId}/apply`).then((r) => r.data),
+  applyTemplate: (templateId: number) =>
+    http.post<{ conflict_count: number; conflict_ids: number[] }>(`/templates/${templateId}/apply`).then((r) => r.data),
+  disableTemplate: (id: number) => http.post<TemplateOut>(`/templates/${id}/disable`).then((r) => r.data),
+  enableTemplate: (id: number) => http.post<TemplateOut>(`/templates/${id}/enable`).then((r) => r.data),
+  deleteTemplate: (id: number) => http.delete(`/templates/${id}`).then((r) => r.data),
 
   auditLogs: (params: Record<string, unknown>) => http.get('/audit-logs', { params }).then((r) => r.data),
   holidays: () => http.get<{ id: number; holiday_date: string; name: string; type: string }[]>('/system/holidays').then((r) => r.data),

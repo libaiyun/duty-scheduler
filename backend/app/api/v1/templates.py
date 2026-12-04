@@ -1,13 +1,13 @@
-from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Response
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import require_roles
-from app.core.errors import not_found
+from app.core.errors import conflict, not_found
 from app.core.scope import ensure_room_access, resolve_room
 from app.db.session import get_session
-from app.models import CycleTemplate, CycleTemplateSlot, Person
-from app.models.enums import Role
+from app.models import CycleTemplate, CycleTemplateSlot, DutyShift, Person
+from app.models.enums import Role, TemplateStatus
 from app.schemas.template import SlotOut, TemplateIn, TemplateOut
 from app.services.templates import create_template
 
@@ -67,3 +67,46 @@ async def apply_template(template_id: int, db: AsyncSession = Depends(get_sessio
     conflicts = await resort_roster(db, t.room_id, t.effective_from, days=90)
     await db.commit()
     return {"conflict_count": len(conflicts), "conflict_ids": [c.id for c in conflicts]}
+
+
+@router.post("/{template_id}/disable", response_model=TemplateOut)
+async def disable_template(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
+    t = await db.get(CycleTemplate, template_id)
+    if not t:
+        raise not_found("模板不存在")
+    ensure_room_access(actor, t.room_id)
+    t.status = TemplateStatus.archived
+    await db.commit()
+    await db.refresh(t)
+    return await _to_out(db, t)
+
+
+@router.post("/{template_id}/enable", response_model=TemplateOut)
+async def enable_template(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
+    t = await db.get(CycleTemplate, template_id)
+    if not t:
+        raise not_found("模板不存在")
+    ensure_room_access(actor, t.room_id)
+    t.status = TemplateStatus.active
+    await db.commit()
+    await db.refresh(t)
+    return await _to_out(db, t)
+
+
+@router.delete("/{template_id}", status_code=204)
+async def delete_template(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
+    t = await db.get(CycleTemplate, template_id)
+    if not t:
+        raise not_found("模板不存在")
+    ensure_room_access(actor, t.room_id)
+    duty_count = await db.scalar(
+        select(func.count()).select_from(DutyShift).where(DutyShift.template_id == template_id)
+    ) or 0
+    if duty_count:
+        raise conflict(f"该模板已生成 {duty_count} 条排班记录，无法删除；可改为停用")
+    await db.execute(
+        CycleTemplateSlot.__table__.delete().where(CycleTemplateSlot.template_id == template_id)
+    )
+    await db.delete(t)
+    await db.commit()
+    return Response(status_code=204)
