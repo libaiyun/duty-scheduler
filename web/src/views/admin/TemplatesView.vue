@@ -10,7 +10,7 @@ import type {
 
 /** UI 内部结构：每个班次一行，每组是一个人员数组 */
 type Group = number[]
-type ShiftRow = { shift_def_id: number; groups: Group[] }
+type ShiftRow = { shift_def_id: number; groups: Group[]; startIndex: number }
 
 const template = ref<TemplateOut | null>(null)
 const noTemplate = ref(false)
@@ -75,16 +75,32 @@ const weekCN = ['日', '一', '二', '三', '四', '五', '六']
 const previewRows = computed(() => {
   if (!rows.value.length || !cycleDays.value || !effectiveFrom.value) return []
   const start = dayjs(effectiveFrom.value)
-  const out: { date: string; weekday: string; cells: string[][] }[] = []
+  const out: {
+    date: string
+    weekday: string
+    warn: boolean
+    cells: { names: string[]; warn: boolean }[]
+  }[] = []
   for (let d = 0; d < cycleDays.value; d++) {
     const date = start.add(d, 'day')
-    const cells: string[][] = rows.value.map((r) => {
-      const shiftLen = r.groups.length
-      const seqIdx = shiftLen > 0 ? d % shiftLen : 0
-      const grp = r.groups[seqIdx] ?? []
-      return grp.map((pid) => personMap.value[pid] ?? '未选')
+    const dayGroups: Group[] = rows.value.map((r) => {
+      const len = r.groups.length
+      if (!len) return []
+      const seqIdx = ((r.startIndex ?? 0) + d) % len
+      return r.groups[seqIdx] ?? []
     })
-    out.push({ date: date.format('YYYY-MM-DD'), weekday: weekCN[date.day()], cells })
+    const counts = new Map<number, number>()
+    for (const grp of dayGroups) {
+      for (const pid of grp) {
+        if (pid) counts.set(pid, (counts.get(pid) ?? 0) + 1)
+      }
+    }
+    const warn = [...counts.values()].some((c) => c > 1)
+    const cells = dayGroups.map((grp) => ({
+      names: grp.map((pid) => personMap.value[pid] ?? '未选'),
+      warn: grp.some((pid) => pid !== 0 && (counts.get(pid) ?? 0) > 1),
+    }))
+    out.push({ date: date.format('YYYY-MM-DD'), weekday: weekCN[date.day()], warn, cells })
   }
   return out
 })
@@ -106,6 +122,7 @@ function versionToRows(v: TemplateVersionOut): ShiftRow[] {
   return v.shifts.map((s) => ({
     shift_def_id: s.shift_def_id,
     groups: s.sequence.map((g) => [...g.persons]),
+    startIndex: 0,
   }))
 }
 
@@ -113,6 +130,7 @@ function emptyRows(): ShiftRow[] {
   return shifts.value.map((s) => ({
     shift_def_id: s.id,
     groups: [Array(s.required_count).fill(0)],
+    startIndex: 0,
   }))
 }
 
@@ -137,10 +155,16 @@ async function load(): Promise<void> {
   currentDetail.value = showId ? await api.getVersion(tpl.id, showId) : null
 }
 
+function rotate<T>(arr: T[], k: number): T[] {
+  if (!arr.length) return arr
+  const n = ((k % arr.length) + arr.length) % arr.length
+  return n === 0 ? arr : [...arr.slice(n), ...arr.slice(0, n)]
+}
+
 function rowsPayload() {
   return rows.value.map((r) => ({
     shift_def_id: r.shift_def_id,
-    sequence: r.groups.map((g) => ({ persons: g })),
+    sequence: rotate(r.groups, r.startIndex ?? 0).map((g) => ({ persons: g })),
   }))
 }
 
@@ -212,10 +236,16 @@ function addGroup(row: ShiftRow): void {
 
 function removeGroup(row: ShiftRow, idx: number): void {
   row.groups.splice(idx, 1)
+  if (idx < row.startIndex) row.startIndex -= 1
   if (row.groups.length === 0) {
     const shift = shiftMap.value[row.shift_def_id]
     if (shift) row.groups.push(Array(shift.required_count).fill(0))
   }
+  if (row.startIndex >= row.groups.length) row.startIndex = 0
+}
+
+function setStart(row: ShiftRow, idx: number): void {
+  row.startIndex = idx
 }
 
 function personName(pid: number): string {
@@ -422,9 +452,19 @@ onMounted(load)
                 <span class="dim">{{ fmtTime(shiftMap[r.shift_def_id]) }} · 每班次 {{ shiftMap[r.shift_def_id]?.required_count }} 人</span>
               </div>
               <div class="groups-wrap">
-                <div v-for="(group, gi) in r.groups" :key="gi" class="group-row">
-                  <span class="group-label">第 {{ gi + 1 }} 组</span>
-                  <div class="person-inputs">
+                <div class="start-hint">点击任意一组，把它设为「生效日起点」（第 1 天由它上）</div>
+                <div
+                  v-for="(group, gi) in r.groups"
+                  :key="gi"
+                  class="group-row"
+                  :class="{ 'is-start': (r.startIndex ?? 0) === gi }"
+                  @click="setStart(r, gi)"
+                >
+                  <span class="group-label">
+                    第 {{ gi + 1 }} 组
+                    <el-tag v-if="(r.startIndex ?? 0) === gi" size="small" type="success" effect="plain" class="start-badge">起点</el-tag>
+                  </span>
+                  <div class="person-inputs" @click.stop>
                     <el-select
                       v-for="(pid, pi) in group"
                       :key="pi"
@@ -436,7 +476,7 @@ onMounted(load)
                       <el-option v-for="p in persons" :key="p.id" :label="p.name" :value="p.id" />
                     </el-select>
                   </div>
-                  <el-button v-if="r.groups.length > 1" text type="danger" size="small" @click="removeGroup(r, gi)">删</el-button>
+                  <el-button v-if="r.groups.length > 1" text type="danger" size="small" @click.stop="removeGroup(r, gi)">删</el-button>
                 </div>
                 <el-button class="add-group" text type="primary" size="small" @click="addGroup(r)">+ 加一组</el-button>
               </div>
@@ -447,6 +487,7 @@ onMounted(load)
         <el-tab-pane :label="`展开预览 · LCM ${cycleDays || 0} 天`" name="preview">
           <div class="preview-head">
             <span class="dim">基于生效日期 {{ effectiveFrom }} 推算，完整循环一次共 {{ cycleDays || 0 }} 天</span>
+            <span class="warn-legend">红底 = 同一人同日上了两个班</span>
             <el-button link type="primary" size="small" @click="activeTab = 'config'">← 返回配置修改</el-button>
           </div>
           <div class="preview-scroll">
@@ -463,12 +504,12 @@ onMounted(load)
               </thead>
               <tbody>
                 <tr v-for="(row, ri) in previewRows" :key="ri">
-                  <td class="date-cell">
+                  <td class="date-cell" :class="{ 'date-warn': row.warn }">
                     <div class="date-str">{{ row.date.slice(5) }}</div>
                     <div class="week-str" :class="{ weekend: row.weekday === '六' || row.weekday === '日' }">周{{ row.weekday }}</div>
                   </td>
-                  <td v-for="(names, si) in row.cells" :key="si" class="name-cell">
-                    <span v-for="(n, ni) in names" :key="ni" class="name-chip-sm">{{ n }}</span>
+                  <td v-for="(cell, si) in row.cells" :key="si" class="name-cell" :class="{ 'cell-warn': cell.warn }">
+                    <span v-for="(n, ni) in cell.names" :key="ni" class="name-chip-sm" :class="{ 'chip-warn': cell.warn }">{{ n }}</span>
                   </td>
                 </tr>
               </tbody>
@@ -603,8 +644,12 @@ onMounted(load)
 .shift-edit-card { border: 1px solid #ebeef5; border-radius: 6px; padding: 12px; }
 .shift-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .groups-wrap { display: flex; flex-direction: column; gap: 6px; }
-.group-row { display: flex; align-items: center; gap: 8px; }
-.group-label { width: 50px; color: #606266; font-size: 13px; flex: none; }
+.group-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
+.group-row:hover { background: #f5f9ff; }
+.group-row.is-start { border-color: var(--el-color-success); background: #f0f9eb; }
+.group-label { min-width: 84px; color: #606266; font-size: 13px; flex: none; display: flex; align-items: center; gap: 4px; }
+.start-badge { transform: scale(0.88); transform-origin: left center; }
+.start-hint { font-size: 12px; color: #909399; margin-bottom: 4px; }
 .person-inputs { display: flex; gap: 6px; flex-wrap: wrap; }
 .add-group { align-self: flex-start; }
 
@@ -623,6 +668,9 @@ onMounted(load)
 .week-str.weekend { color: #e6a23c; }
 .name-cell { text-align: center; }
 .name-chip-sm { display: inline-block; margin: 1px 2px; background: #ecf5ff; color: #409eff; padding: 1px 6px; border-radius: 4px; font-size: 12px; font-weight: 500; line-height: 1.5; }
+.name-chip-sm.chip-warn { background: #fef0f0; color: #f56c6c; }
+.preview-table td.cell-warn, .preview-table td.date-warn { background: #fef0f0; }
+.warn-legend { font-size: 12px; color: #f56c6c; margin-left: 12px; }
 .preview-empty { padding: 20px; text-align: center; color: #c0c4cc; font-size: 13px; }
 
 /* 时间线 */
