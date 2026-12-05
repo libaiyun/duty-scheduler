@@ -22,7 +22,7 @@ const currentDetail = ref<TemplateVersionOut | null>(null)
 const editorOpen = ref(false)
 const createMode = ref(false)
 const nameInput = ref('')
-const activeTab = ref<'config' | 'preview'>('config')
+
 const editing = ref<TemplateVersionOut | null>(null)
 const effectiveFrom = ref(dayjs().format('YYYY-MM-DD'))
 const changeNote = ref('')
@@ -171,7 +171,6 @@ function rowsPayload() {
 /** 创建初始模板（机房尚无模板时） */
 function openCreate(): void {
   createMode.value = true
-  activeTab.value = 'config'
   nameInput.value = '默认排班配方'
   effectiveFrom.value = dayjs().format('YYYY-MM-DD')
   rows.value = emptyRows()
@@ -195,7 +194,6 @@ async function submitCreate(): Promise<void> {
 /** 打开草稿编辑器：有草稿则载入，否则从 current 复制创建新草稿 */
 async function openEditor(): Promise<void> {
   if (!template.value) return
-  activeTab.value = 'config'
   let draftId = template.value.draft_version?.id ?? null
   if (!draftId && template.value.current_version_id && currentDetail.value) {
     const created = await api.createVersion(template.value.id, {
@@ -426,109 +424,99 @@ onMounted(load)
     </el-card>
 
     <!-- 草稿编辑器 -->
-    <el-dialog v-model="editorOpen" :title="createMode ? '创建初始排班配方' : '编辑配方（草稿）'" width="960px" top="3vh">
-      <el-tabs v-model="activeTab" class="dialog-tabs">
-        <el-tab-pane label="序列配置" name="config">
-          <el-form label-width="90px" inline>
-            <el-form-item v-if="createMode" label="模板名称" required>
-              <el-input v-model="nameInput" placeholder="如：常规排班" maxlength="80" style="width:220px" />
-            </el-form-item>
-            <el-form-item label="生效日期">
-              <el-date-picker v-model="effectiveFrom" type="date" value-format="YYYY-MM-DD" />
-            </el-form-item>
-            <el-form-item v-if="!createMode" label="变更说明">
-              <el-input v-model="changeNote" placeholder="简述本次改动（选填）" maxlength="200" style="width: 260px" />
-            </el-form-item>
-            <el-form-item label="循环周期">
-              <el-tag type="info" effect="plain">LCM {{ cycleDays || '自动计算' }} 天</el-tag>
-              <span class="dim" style="margin-left: 8px">（系统自动计算，不填）</span>
-            </el-form-item>
-          </el-form>
-          <div class="shift-edit-list">
-            <div v-for="r in rows" :key="r.shift_def_id" class="shift-edit-card">
-              <div class="shift-head">
-                <span class="color-dot" :style="{ background: shiftMap[r.shift_def_id]?.color ?? '#409eff' }" />
-                <strong>{{ shiftMap[r.shift_def_id]?.name }}</strong>
-                <span class="dim">{{ fmtTime(shiftMap[r.shift_def_id]) }} · 每班次 {{ shiftMap[r.shift_def_id]?.required_count }} 人</span>
-              </div>
-              <div class="groups-wrap">
-                <div class="start-hint">点击任意一组，把它设为「生效日起点」（第 1 天由它上）</div>
-                <div
-                  v-for="(group, gi) in r.groups"
-                  :key="gi"
-                  class="group-row"
-                  :class="{ 'is-start': (r.startIndex ?? 0) === gi }"
-                  @click="setStart(r, gi)"
-                >
-                  <span class="group-label">
-                    第 {{ gi + 1 }} 组
-                    <el-tag v-if="(r.startIndex ?? 0) === gi" size="small" type="success" effect="plain" class="start-badge">起点</el-tag>
-                  </span>
-                  <div class="person-inputs" @click.stop>
-                    <el-select
-                      v-for="(pid, pi) in group"
-                      :key="pi"
-                      v-model="group[pi]"
-                      size="small"
-                      :placeholder="`选${pi + 1}人`"
-                      style="width: 110px"
-                    >
-                      <el-option v-for="p in persons" :key="p.id" :label="p.name" :value="p.id" />
-                    </el-select>
-                  </div>
-                  <el-button v-if="r.groups.length > 1" text type="danger" size="small" @click.stop="removeGroup(r, gi)">删</el-button>
-                </div>
-                <el-button class="add-group" text type="primary" size="small" @click="addGroup(r)">+ 加一组</el-button>
-              </div>
-            </div>
-          </div>
-        </el-tab-pane>
+    <el-dialog v-model="editorOpen" :title="createMode ? '创建初始排班配方' : '编辑配方（草稿）'" width="1040px" top="3vh" class="editor-dialog">
+      <el-form label-width="76px" inline class="editor-info">
+        <el-form-item v-if="createMode" label="模板名称" required>
+          <el-input v-model="nameInput" placeholder="如：常规排班" maxlength="80" style="width: 200px" />
+        </el-form-item>
+        <el-form-item label="生效日期">
+          <el-date-picker v-model="effectiveFrom" type="date" value-format="YYYY-MM-DD" />
+        </el-form-item>
+        <el-form-item v-if="!createMode" label="变更说明">
+          <el-input v-model="changeNote" placeholder="简述本次改动（选填）" maxlength="200" style="width: 240px" />
+        </el-form-item>
+        <el-form-item label="循环周期">
+          <el-tag type="info" effect="plain">LCM {{ cycleDays || '自动计算' }} 天</el-tag>
+        </el-form-item>
+      </el-form>
 
-        <el-tab-pane :label="`展开预览 · LCM ${cycleDays || 0} 天`" name="preview">
-          <div class="preview-head">
-            <span class="dim">基于生效日期 {{ effectiveFrom }} 推算，完整循环一次共 {{ cycleDays || 0 }} 天</span>
-            <span class="warn-legend">红底 = 同一人同日上了两个班</span>
-            <el-button link type="primary" size="small" @click="activeTab = 'config'">← 返回配置修改</el-button>
+      <div class="shift-edit-list">
+        <div v-for="r in rows" :key="r.shift_def_id" class="shift-edit-card">
+          <div class="shift-head">
+            <span class="color-dot" :style="{ background: shiftMap[r.shift_def_id]?.color ?? '#409eff' }" />
+            <strong>{{ shiftMap[r.shift_def_id]?.name }}</strong>
+            <span class="dim">{{ fmtTime(shiftMap[r.shift_def_id]) }} · 每班次 {{ shiftMap[r.shift_def_id]?.required_count }} 人</span>
+            <span class="start-hint">点击任意组设为生效日起点</span>
           </div>
-          <div class="preview-scroll">
-            <table class="preview-table">
-              <thead>
-                <tr>
-                  <th class="date-col">日期 / 星期</th>
-                  <th v-for="r in orderedRows" :key="r.shift_def_id">
-                    <span class="color-dot-sm" :style="{ background: shiftMap[r.shift_def_id]?.color ?? '#409eff' }" />
-                    {{ shiftMap[r.shift_def_id]?.name }}
-                    <span class="dim-sm">({{ fmtTime(shiftMap[r.shift_def_id]) }})</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="(row, ri) in previewRows" :key="ri">
-                  <td class="date-cell" :class="{ 'date-warn': row.warn }">
-                    <div class="date-str">{{ row.date.slice(5) }}</div>
-                    <div class="week-str" :class="{ weekend: row.weekday === '六' || row.weekday === '日' }">周{{ row.weekday }}</div>
-                  </td>
-                  <td v-for="(cell, si) in row.cells" :key="si" class="name-cell" :class="{ 'cell-warn': cell.warn }">
-                    <span v-for="(n, ni) in cell.names" :key="ni" class="name-chip-sm" :class="{ 'chip-warn': cell.warn }">{{ n }}</span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-            <div v-if="!previewRows.length" class="preview-empty">请先完整填写每个班次的人员</div>
+          <div class="gcards">
+            <div
+              v-for="(group, gi) in r.groups"
+              :key="gi"
+              class="gcard"
+              :class="{ 'is-start': (r.startIndex ?? 0) === gi }"
+              @click="setStart(r, gi)"
+            >
+              <span class="gi">{{ gi + 1 }}</span>
+              <el-select
+                v-for="(pid, pi) in group"
+                :key="pi"
+                v-model="group[pi]"
+                size="small"
+                class="person-sel"
+                :placeholder="`选${pi + 1}人`"
+                @click.stop
+              >
+                <el-option v-for="p in persons" :key="p.id" :label="p.name" :value="p.id" />
+              </el-select>
+              <el-tag v-if="(r.startIndex ?? 0) === gi" size="small" type="success" effect="plain">起点</el-tag>
+              <el-button v-if="r.groups.length > 1" text type="danger" size="small" @click.stop="removeGroup(r, gi)">×</el-button>
+            </div>
+            <el-button class="add-group" text type="primary" size="small" @click="addGroup(r)">+ 加一组</el-button>
           </div>
-        </el-tab-pane>
-      </el-tabs>
+        </div>
+      </div>
+
+      <div class="pv-wrap">
+        <div class="preview-head">
+          <span class="dim">展开预览 · 基于生效日期 {{ effectiveFrom }} 推算，共 {{ cycleDays || 0 }} 天</span>
+          <span class="warn-legend">红底 = 同一人同日上了两个班</span>
+        </div>
+        <div class="preview-scroll">
+          <table class="preview-table">
+            <thead>
+              <tr>
+                <th class="date-col">日期 / 星期</th>
+                <th v-for="r in orderedRows" :key="r.shift_def_id">
+                  <span class="color-dot-sm" :style="{ background: shiftMap[r.shift_def_id]?.color ?? '#409eff' }" />
+                  {{ shiftMap[r.shift_def_id]?.name }}
+                  <span class="dim-sm">({{ fmtTime(shiftMap[r.shift_def_id]) }})</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="(row, ri) in previewRows" :key="ri">
+                <td class="date-cell" :class="{ 'date-warn': row.warn }">
+                  <div class="date-str">{{ row.date.slice(5) }}</div>
+                  <div class="week-str" :class="{ weekend: row.weekday === '六' || row.weekday === '日' }">周{{ row.weekday }}</div>
+                </td>
+                <td v-for="(cell, si) in row.cells" :key="si" class="name-cell" :class="{ 'cell-warn': cell.warn }">
+                  <span v-for="(n, ni) in cell.names" :key="ni" class="name-chip-sm" :class="{ 'chip-warn': cell.warn }">{{ n }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div v-if="!previewRows.length" class="preview-empty">请先完整填写每个班次的人员</div>
+        </div>
+      </div>
 
       <template #footer>
         <template v-if="createMode">
           <el-button @click="editorOpen = false">取消</el-button>
-          <el-button v-if="activeTab === 'config'" type="success" plain @click="activeTab = 'preview'">预览展开 →</el-button>
           <el-button type="primary" @click="submitCreate">创建</el-button>
         </template>
         <template v-else>
           <el-button type="danger" plain @click="discardDraft">放弃草稿</el-button>
           <el-button @click="saveDraft">保存草稿</el-button>
-          <el-button v-if="activeTab === 'config'" type="success" plain @click="activeTab = 'preview'">预览展开 →</el-button>
           <el-button type="primary" @click="openPublish">发布并应用</el-button>
         </template>
       </template>
@@ -640,24 +628,24 @@ onMounted(load)
 .seq-node.filled .name-chip { background: #f0f9eb; color: #67c23a; }
 .arrow { color: #c0c4cc; margin: 0 4px; }
 
-.shift-edit-list { display: flex; flex-direction: column; gap: 10px; max-height: 52vh; overflow-y: auto; }
-.shift-edit-card { border: 1px solid #ebeef5; border-radius: 6px; padding: 12px; }
-.shift-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.groups-wrap { display: flex; flex-direction: column; gap: 6px; }
-.group-row { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
-.group-row:hover { background: #f5f9ff; }
-.group-row.is-start { border-color: var(--el-color-success); background: #f0f9eb; }
-.group-label { min-width: 84px; color: #606266; font-size: 13px; flex: none; display: flex; align-items: center; gap: 4px; }
-.start-badge { transform: scale(0.88); transform-origin: left center; }
-.start-hint { font-size: 12px; color: #909399; margin-bottom: 4px; }
-.person-inputs { display: flex; gap: 6px; flex-wrap: wrap; }
-.add-group { align-self: flex-start; }
-
-.dialog-tabs { margin-bottom: 0; }
-.dialog-tabs :deep(.el-tabs__content) { padding: 10px 2px; max-height: 68vh; overflow-y: auto; }
+.shift-edit-list { display: flex; flex-direction: column; gap: 10px; }
+.shift-edit-card { border: 1px solid #ebeef5; border-radius: 6px; padding: 10px 12px; }
+.shift-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.start-hint { font-size: 12px; color: #909399; margin-left: auto; }
+.gcards { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.gcard { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid #dcdfe6; border-radius: 6px; cursor: pointer; background: #fff; }
+.gcard:hover { border-color: #c6e2ff; background: #f5f9ff; }
+.gcard.is-start { border-color: var(--el-color-success); background: #f0f9eb; }
+.gcard .gi { font-size: 12px; color: #909399; min-width: 12px; text-align: center; }
+.person-sel { width: 92px; }
+.add-group { align-self: auto; }
+.editor-info { margin-bottom: 0; }
+.editor-info :deep(.el-form-item) { margin-bottom: 8px; margin-right: 16px; }
+:deep(.editor-dialog .el-dialog__body) { max-height: 70vh; overflow-y: auto; }
+.pv-wrap { border-top: 1px dashed #ebeef5; margin-top: 12px; padding-top: 10px; }
 
 .preview-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; padding: 8px 12px; background: #fafbfc; border-radius: 4px; border: 1px solid #ebeef5; }
-.preview-scroll { max-height: 56vh; overflow-y: auto; border: 1px solid #ebeef5; border-radius: 6px; }
+.preview-scroll { border: 1px solid #ebeef5; border-radius: 6px; overflow-x: auto; }
 .preview-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .preview-table th, .preview-table td { border-bottom: 1px solid #ebeef5; padding: 6px 8px; text-align: center; }
 .preview-table thead th { background: #fafbfc; font-weight: 500; white-space: nowrap; font-size: 12px; color: #606266; }
