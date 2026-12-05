@@ -62,6 +62,7 @@ export interface TemplateVersionSummary {
   cycle_days: number
   is_draft: boolean
   is_current: boolean
+  change_note: string | null
   created_at: string | null
 }
 
@@ -84,6 +85,7 @@ export interface TemplateOut {
 export interface VersionCreateIn {
   effective_from: string
   shifts: ShiftSequenceIn[]
+  change_note?: string | null
 }
 
 export interface RosterItem {

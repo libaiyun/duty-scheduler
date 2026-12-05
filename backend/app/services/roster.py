@@ -68,7 +68,7 @@ async def expand_roster(db: AsyncSession, room_id: int, start: date, end: date) 
                     room_id=room_id, duty_date=d, shift_def_id=sh.id, slot_index=slot.person_index,
                     shift_name=sh.name, start_time=sh.start_time, end_time=sh.end_time,
                     required_count=sh.required_count, color=sh.color,
-                    template_id=version.template_id, template_version_id=version.id,
+                    template_version_id=version.id,
                     original_person_id=slot.person_id, actual_person_id=slot.person_id,
                 ))
                 created += 1

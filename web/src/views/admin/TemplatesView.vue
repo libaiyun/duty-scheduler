@@ -25,12 +25,13 @@ const nameInput = ref('')
 const activeTab = ref<'config' | 'preview'>('config')
 const editing = ref<TemplateVersionOut | null>(null)
 const effectiveFrom = ref(dayjs().format('YYYY-MM-DD'))
+const changeNote = ref('')
 const rows = ref<ShiftRow[]>([])
 
 // 发布确认
 const publishDialog = ref(false)
 const publishDays = ref(90)
-const publishPreview = ref<{ actual_start: string; end_date: string; skipped_past_days: number; coverage_count: number; preset_effective_from: string } | null>(null)
+const publishPreview = ref<{ actual_start: string; end_date: string; skipped_past_days: number; coverage_count: number; conflict_count: number; conflict_days: number; preset_effective_from: string } | null>(null)
 const publishLoading = ref(false)
 const DAYS_OPTIONS = [30, 90, 180, 365]
 
@@ -47,6 +48,17 @@ const personMap = computed<Record<number, string>>(() =>
 )
 const versionsDesc = computed<TemplateVersionSummary[]>(() =>
   [...(template.value?.versions ?? [])].sort((a, b) => b.version_number - a.version_number),
+)
+// 当前真正生效的版本：已发布且 effective_from <= 今天 中版本号最大者
+const effectiveVersion = computed<TemplateVersionSummary | null>(() => {
+  const today = dayjs().format('YYYY-MM-DD')
+  return [...(template.value?.versions ?? [])]
+    .filter((v) => !v.is_draft && v.effective_from <= today)
+    .sort((a, b) => b.version_number - a.version_number)[0] ?? null
+})
+// 最新发布的版本（可能是未来生效）
+const latestPublished = computed<TemplateVersionSummary | null>(() =>
+  versionsDesc.value.find((v) => !v.is_draft) ?? null,
 )
 
 const cycleDays = computed<number>(() => {
@@ -117,9 +129,12 @@ async function load(): Promise<void> {
   }
   template.value = tpl
   noTemplate.value = false
-  currentDetail.value = tpl.current_version_id
-    ? await api.getVersion(tpl.id, tpl.current_version_id)
-    : null
+  const today = dayjs().format('YYYY-MM-DD')
+  const eff = tpl.versions
+    .filter((v) => !v.is_draft && v.effective_from <= today)
+    .sort((a, b) => b.version_number - a.version_number)[0]
+  const showId = eff?.id ?? tpl.current_version_id
+  currentDetail.value = showId ? await api.getVersion(tpl.id, showId) : null
 }
 
 function rowsPayload() {
@@ -185,6 +200,7 @@ async function loadDraft(versionId: number): Promise<void> {
   const v = await api.getVersion(template.value.id, versionId)
   editing.value = v
   effectiveFrom.value = v.effective_from
+  changeNote.value = v.change_note ?? ''
   rows.value = versionToRows(v)
 }
 
@@ -230,6 +246,7 @@ async function saveDraft(): Promise<void> {
   await api.patchVersion(template.value.id, editing.value.id, {
     effective_from: effectiveFrom.value,
     shifts: rowsPayload(),
+    change_note: changeNote.value || null,
   })
   ElMessage.success('草稿已保存')
   await load()
@@ -270,6 +287,7 @@ async function confirmPublish(): Promise<void> {
     await api.patchVersion(template.value.id, editing.value.id, {
       effective_from: effectiveFrom.value,
       shifts: rowsPayload(),
+      change_note: changeNote.value || null,
     })
     const res = await api.publishVersion(template.value.id, editing.value.id, publishDays.value)
     const note = res.actual_start !== effectiveFrom.value
@@ -306,8 +324,9 @@ async function restoreAsDraft(v: TemplateVersionSummary): Promise<void> {
 }
 
 function versionTag(v: TemplateVersionSummary): { type: string; text: string } {
-  if (v.is_current) return { type: 'success', text: '当前生效' }
   if (v.is_draft) return { type: 'warning', text: '草稿' }
+  if (effectiveVersion.value?.id === v.id) return { type: 'success', text: '当前生效' }
+  if (latestPublished.value?.id === v.id) return { type: 'info', text: '最新发布' }
   return { type: 'info', text: '历史' }
 }
 
@@ -331,11 +350,17 @@ onMounted(load)
       <div class="head">
         <div class="meta">
           <span class="preset-name">{{ template.name }}</span>
-          <template v-if="template.current_version">
-            <el-tag size="small" type="success">当前 v{{ template.current_version.version_number }}</el-tag>
-            <span class="dim">循环周期 {{ template.current_version.cycle_days }} 天 · 生效 {{ template.current_version.effective_from }}</span>
+          <template v-if="effectiveVersion">
+            <el-tag size="small" type="success">当前生效 v{{ effectiveVersion.version_number }}</el-tag>
+            <span class="dim">循环周期 {{ effectiveVersion.cycle_days }} 天 · 生效 {{ effectiveVersion.effective_from }}</span>
           </template>
           <span v-else class="dim">暂无生效版本</span>
+          <el-tag
+            v-if="latestPublished && latestPublished.id !== effectiveVersion?.id"
+            size="small" type="info"
+          >
+            最新发布 v{{ latestPublished.version_number }}（{{ latestPublished.effective_from }} 生效）
+          </el-tag>
           <el-tag v-if="template.has_draft" size="small" type="warning" style="margin-left:4px">
             有未发布草稿 v{{ template.draft_version?.version_number }}
           </el-tag>
@@ -346,6 +371,10 @@ onMounted(load)
       </div>
 
       <!-- 当前版本序列只读展示 -->
+      <div v-if="currentDetail" class="seq-caption">
+        当前生效配方 v{{ currentDetail.version_number }}
+        <span v-if="currentDetail.change_note" class="dim">· {{ currentDetail.change_note }}</span>
+      </div>
       <div v-if="currentDetail" class="shift-cards">
         <div v-for="s in currentDetail.shifts" :key="s.shift_def_id" class="shift-card">
           <div class="shift-label">
@@ -376,6 +405,9 @@ onMounted(load)
             </el-form-item>
             <el-form-item label="生效日期">
               <el-date-picker v-model="effectiveFrom" type="date" value-format="YYYY-MM-DD" />
+            </el-form-item>
+            <el-form-item v-if="!createMode" label="变更说明">
+              <el-input v-model="changeNote" placeholder="简述本次改动（选填）" maxlength="200" style="width: 260px" />
             </el-form-item>
             <el-form-item label="循环周期">
               <el-tag type="info" effect="plain">LCM {{ cycleDays || '自动计算' }} 天</el-tag>
@@ -478,6 +510,10 @@ onMounted(load)
           <tr><td style="color:#909399;padding-right:12px;white-space:nowrap">版本生效</td><td><b>{{ publishPreview.preset_effective_from }}</b><span v-if="publishPreview.skipped_past_days > 0" style="color:#909399;font-size:12px;margin-left:8px">（跳过已过 {{ publishPreview.skipped_past_days }} 天）</span></td></tr>
           <tr><td style="color:#909399;padding-right:12px;white-space:nowrap">实际展开</td><td>{{ publishPreview.actual_start }} → <b>{{ publishPreview.end_date }}</b>（{{ publishDays }} 天）</td></tr>
           <tr><td style="color:#909399;padding-right:12px;white-space:nowrap">排班条目</td><td>约 <b>{{ publishPreview.coverage_count }}</b> 条</td></tr>
+          <tr v-if="publishPreview.conflict_count > 0">
+            <td style="color:#909399;padding-right:12px;white-space:nowrap">冲突提示</td>
+            <td style="color:#e6a23c">约 <b>{{ publishPreview.conflict_count }}</b> 个班次含业务引用（{{ publishPreview.conflict_days }} 天）会被标记冲突，不会自动改人</td>
+          </tr>
         </table>
         <p style="color:#909399;font-size:12px;margin:0">发布后此版本不可删除；历史版本保留用于回溯。</p>
       </div>
@@ -499,6 +535,7 @@ onMounted(load)
               <el-tag size="small" :type="versionTag(v).type">{{ versionTag(v).text }}</el-tag>
             </div>
             <div class="dim">生效 {{ v.effective_from }} · 循环 {{ v.cycle_days }} 天</div>
+            <div v-if="v.change_note" class="tl-note">说明：{{ v.change_note }}</div>
             <div class="tl-ops">
               <el-button link type="primary" size="small" @click="openView(v)">查看</el-button>
               <el-button v-if="v.is_draft" link type="primary" size="small" @click="loadDraft(v.id); editorOpen = true">编辑</el-button>
@@ -516,6 +553,7 @@ onMounted(load)
         <div style="margin-bottom:12px">
           <el-tag size="small" :type="versionTag(viewVersion).type">{{ versionTag(viewVersion).text }}</el-tag>
           <span class="dim" style="margin-left:8px">v{{ viewVersion.version_number }} · 生效 {{ viewVersion.effective_from }} · 循环 {{ viewVersion.cycle_days }} 天</span>
+          <span v-if="viewVersion.change_note" class="dim" style="margin-left:8px">· {{ viewVersion.change_note }}</span>
         </div>
         <div class="shift-cards">
           <div v-for="s in viewVersion.shifts" :key="s.shift_def_id" class="shift-card">
@@ -550,7 +588,8 @@ onMounted(load)
 .color-dot-sm { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
 .ops { display: flex; gap: 6px; flex-wrap: wrap; }
 
-.shift-cards { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
+.shift-cards { margin-top: 6px; display: flex; flex-direction: column; gap: 8px; }
+.seq-caption { margin-top: 12px; font-size: 12px; color: #606266; font-weight: 500; }
 .shift-card { display: flex; align-items: center; gap: 12px; background: #fafbfc; border: 1px solid #ebeef5; border-radius: 6px; padding: 8px 12px; }
 .shift-label { display: flex; align-items: center; gap: 6px; font-weight: 500; width: 180px; flex: none; }
 .color-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
@@ -596,5 +635,6 @@ onMounted(load)
 .tl-head { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
 .tl-ver { font-weight: 600; font-size: 14px; }
 .tl-ops { margin-top: 6px; display: flex; gap: 4px; flex-wrap: wrap; }
+.tl-note { margin-top: 2px; font-size: 12px; color: #606266; }
 .view-detail { font-size: 13px; }
 </style>

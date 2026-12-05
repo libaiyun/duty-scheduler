@@ -9,8 +9,10 @@ from app.core.deps import require_roles
 from app.core.errors import bad_request, conflict, not_found
 from app.core.scope import ensure_room_access, resolve_room
 from app.db.session import get_session
-from app.models import CycleTemplate, CycleTemplateSlot, CycleTemplateVersion, DutyShift, Person
-from app.models.enums import Role
+from app.models import (
+    CycleTemplate, CycleTemplateSlot, CycleTemplateVersion, DutyLog, DutyShift, Person,
+)
+from app.models.enums import DutyStatus, Role
 from app.schemas.template import (
     ShiftSequenceOut, TemplateCreateIn, TemplateOut, TemplateVersionOut,
     TemplateVersionSummary, VersionCreateIn, VersionUpdateIn,
@@ -55,7 +57,7 @@ def _summary(v: CycleTemplateVersion, current_id: int | None) -> TemplateVersion
         id=v.id, template_id=v.template_id, version_number=v.version_number,
         parent_version_id=v.parent_version_id, effective_from=str(v.effective_from),
         cycle_days=v.cycle_days, is_draft=v.is_draft, is_current=(v.id == current_id),
-        created_at=v.created_at,
+        change_note=v.change_note, created_at=v.created_at,
     )
 
 
@@ -81,6 +83,18 @@ async def _max_version_number(db: AsyncSession, template_id: int) -> int:
         )
     )).scalar()
     return row or 0
+
+
+async def _ensure_no_draft(db: AsyncSession, template_id: int) -> None:
+    """保证每个模板至多一个未发布草稿。"""
+    exists = (await db.execute(
+        select(CycleTemplateVersion.id).where(
+            CycleTemplateVersion.template_id == template_id,
+            CycleTemplateVersion.is_draft.is_(True),
+        )
+    )).scalars().first()
+    if exists:
+        raise conflict("该模板已有未发布草稿，请先发布或放弃后再试")
 
 
 async def _get_template(db: AsyncSession, template_id: int, actor: Person) -> CycleTemplate:
@@ -132,7 +146,7 @@ async def create_template(body: TemplateCreateIn, db: AsyncSession = Depends(get
     v1 = CycleTemplateVersion(
         template_id=t.id, version_number=1, parent_version_id=None,
         effective_from=date.fromisoformat(body.effective_from), cycle_days=cycle_days,
-        is_draft=False, created_by=actor.id,
+        is_draft=False, change_note=body.change_note or "初始版本", created_by=actor.id,
     )
     db.add(v1)
     await db.flush()
@@ -164,12 +178,13 @@ async def create_version(template_id: int, body: VersionCreateIn, db: AsyncSessi
                          actor: Person = Depends(director)):
     """从 current 复制创建草稿 v(n+1)。"""
     t = await _get_template(db, template_id, actor)
+    await _ensure_no_draft(db, t.id)
     cycle_days, slot_objs = await validate_and_prepare(db, t.room_id, body.shifts)
     new_num = (await _max_version_number(db, t.id)) + 1
     v = CycleTemplateVersion(
         template_id=t.id, version_number=new_num, parent_version_id=t.current_version_id,
         effective_from=date.fromisoformat(body.effective_from), cycle_days=cycle_days,
-        is_draft=True, created_by=actor.id,
+        is_draft=True, change_note=body.change_note, created_by=actor.id,
     )
     db.add(v)
     await db.flush()
@@ -191,6 +206,8 @@ async def update_version(template_id: int, version_id: int, body: VersionUpdateI
         raise conflict("已发布版本不可修改，请创建新草稿")
     if body.effective_from is not None:
         v.effective_from = date.fromisoformat(body.effective_from)
+    if body.change_note is not None:
+        v.change_note = body.change_note
     if body.shifts is not None:
         cycle_days, slot_objs = await validate_and_prepare(db, v.template_id, body.shifts)
         await db.execute(CycleTemplateSlot.__table__.delete().where(CycleTemplateSlot.version_id == v.id))
@@ -250,16 +267,34 @@ async def apply_preview(template_id: int, version_id: int, days: int = 90,
     preset_start = v.effective_from
     actual_start = _clamp_start(preset_start)
     end = actual_start + timedelta(days=days - 1)
-    coverage_count = (await db.execute(
-        select(func.count()).select_from(DutyShift).where(
+    rows = (await db.execute(
+        select(DutyShift).where(
             DutyShift.room_id == t.room_id,
             DutyShift.duty_date >= actual_start, DutyShift.duty_date <= end,
         )
-    )).scalar() or 0
+    )).scalars().all()
+    coverage_count = len(rows)
+    log_shift_ids: set[int] = set()
+    if rows:
+        log_shift_ids = set((await db.execute(
+            select(DutyLog.duty_shift_id).where(DutyLog.duty_shift_id.in_([r.id for r in rows]))
+        )).scalars().all())
+    conflict_dates: set = set()
+    conflict_count = 0
+    for r in rows:
+        has_ref = (
+            r.status != DutyStatus.scheduled
+            or any([r.leave_request_id, r.coverage_id, r.swap_request_id, r.substitute_request_id])
+            or r.id in log_shift_ids
+        )
+        if has_ref:
+            conflict_count += 1
+            conflict_dates.add(r.duty_date)
     return {
         "preset_effective_from": str(preset_start), "actual_start": str(actual_start),
         "end_date": str(end), "skipped_past_days": (actual_start - preset_start).days,
-        "conflict_count": 0, "conflict_days": 0, "coverage_count": coverage_count, "days": days,
+        "conflict_count": conflict_count, "conflict_days": len(conflict_dates),
+        "coverage_count": coverage_count, "days": days,
     }
 
 
@@ -271,6 +306,7 @@ async def restore_version(template_id: int, version_id: int, db: AsyncSession = 
     if src.is_draft:
         raise bad_request("不能从草稿恢复")
     t = await _get_template(db, template_id, actor)
+    await _ensure_no_draft(db, t.id)
     new_num = (await _max_version_number(db, t.id)) + 1
     src_slots = (await db.execute(
         select(CycleTemplateSlot).where(CycleTemplateSlot.version_id == src.id)
@@ -278,7 +314,7 @@ async def restore_version(template_id: int, version_id: int, db: AsyncSession = 
     v = CycleTemplateVersion(
         template_id=t.id, version_number=new_num, parent_version_id=t.current_version_id,
         effective_from=src.effective_from, cycle_days=src.cycle_days,
-        is_draft=True, created_by=actor.id,
+        is_draft=True, change_note=f"从 v{src.version_number} 恢复", created_by=actor.id,
     )
     db.add(v)
     await db.flush()

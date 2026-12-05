@@ -18,11 +18,6 @@ class ShiftDefStatus(str, enum.Enum):
     disabled = "disabled"
 
 
-class TemplateStatus(str, enum.Enum):
-    active = "active"
-    archived = "archived"
-
-
 class DutyStatus(str, enum.Enum):
     scheduled = "scheduled"
     leave_pending = "leave_pending"

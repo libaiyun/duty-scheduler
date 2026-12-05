@@ -9,7 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db.base import Base, TimestampMixin
 from app.models.enums import (
     CoverageStatus, DutyMark, DutyStatus, LeaveStatus, LogConclusion, PersonStatus, Role,
-    ShiftDefStatus, SubstituteStatus, SwapStatus, TemplateStatus,
+    ShiftDefStatus, SubstituteStatus, SwapStatus,
 )
 
 
@@ -83,6 +83,7 @@ class CycleTemplateVersion(Base, TimestampMixin):
     effective_from: Mapped[date] = mapped_column(Date)
     cycle_days: Mapped[int] = mapped_column(Integer)  # LCM
     is_draft: Mapped[bool] = mapped_column(Boolean, default=True)  # true=草稿未发布
+    change_note: Mapped[str | None] = mapped_column(String(200), nullable=True)  # 变更说明
     created_by: Mapped[int | None] = mapped_column(ForeignKey("persons.id"), nullable=True)
 
 
@@ -117,7 +118,6 @@ class DutyShift(Base, TimestampMixin):
     end_time: Mapped[time] = mapped_column(Time)
     required_count: Mapped[int] = mapped_column(Integer, default=1)
     color: Mapped[str] = mapped_column(String(20), default="#409eff")
-    template_id: Mapped[int | None] = mapped_column(ForeignKey("cycle_templates.id"), nullable=True)
     template_version_id: Mapped[int | None] = mapped_column(
         ForeignKey("cycle_template_versions.id", name="fk_duty_shifts_template_version_id"), nullable=True
     )

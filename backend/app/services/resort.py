@@ -77,7 +77,7 @@ async def resort_roster(db: AsyncSession, room_id: int, start: date, days: int =
                         room_id=room_id, duty_date=d, shift_def_id=sh.id, slot_index=person_index,
                         shift_name=sh.name, start_time=sh.start_time, end_time=sh.end_time,
                         required_count=sh.required_count, color=sh.color,
-                        template_id=version.template_id, template_version_id=version.id,
+                        template_version_id=version.id,
                         original_person_id=slot.person_id, actual_person_id=slot.person_id,
                     ))
                     continue
@@ -88,7 +88,6 @@ async def resort_roster(db: AsyncSession, room_id: int, start: date, days: int =
                 else:
                     ds.original_person_id = slot.person_id
                     ds.actual_person_id = slot.person_id
-                    ds.template_id = version.template_id
                     ds.template_version_id = version.id
                     _snapshot_from(ds, sh)
 

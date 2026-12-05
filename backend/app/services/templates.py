@@ -1,11 +1,10 @@
 from math import gcd
-from collections import defaultdict
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
-from app.models import CycleTemplate, CycleTemplateSlot, Person, ShiftDefinition
+from app.models import CycleTemplateSlot, Person, ShiftDefinition
 from app.models.enums import ShiftDefStatus
 from app.schemas.template import ShiftSequenceIn
 
@@ -70,12 +69,3 @@ async def validate_and_prepare(db: AsyncSession, room_id: int, shifts: list[Shif
                 ))
 
     return cycle_days, slots
-
-
-async def compute_sequence_index(tpl: CycleTemplate, duty_date) -> dict[int, int]:
-    """给定模板和日期，返回 {shift_def_id: sequence_index} 映射。
-    序列长度由 slots 动态决定（允许不同班次序列长度不同）。"""
-    offset = (duty_date - tpl.effective_from).days
-    out: dict[int, int] = {}
-    # 懒加载 slots 需要 session
-    return out  # 占位，由调用方用 slots 现算

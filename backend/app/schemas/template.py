@@ -15,11 +15,13 @@ class ShiftSequenceIn(BaseModel):
 class VersionCreateIn(BaseModel):
     effective_from: str
     shifts: list[ShiftSequenceIn]
+    change_note: str | None = None
 
 
 class VersionUpdateIn(BaseModel):
     effective_from: str | None = None
     shifts: list[ShiftSequenceIn] | None = None
+    change_note: str | None = None
 
 
 class TemplateCreateIn(BaseModel):
@@ -28,6 +30,7 @@ class TemplateCreateIn(BaseModel):
     description: str | None = None
     effective_from: str
     shifts: list[ShiftSequenceIn]
+    change_note: str | None = None
 
 
 # ---- 输出 ----
@@ -52,6 +55,7 @@ class TemplateVersionSummary(BaseModel):
     cycle_days: int
     is_draft: bool
     is_current: bool
+    change_note: str | None = None
     created_at: datetime | None = None
 
 
