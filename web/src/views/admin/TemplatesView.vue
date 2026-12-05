@@ -511,35 +511,39 @@ onMounted(load)
               v-for="(group, gi) in r.groups"
               :key="gi"
               class="gcard"
-              :class="[groupColorClass(gi), { 'is-start': (r.startIndex ?? 0) === gi, editable: editMode }]"
+              :class="[groupColorClass(gi), { 'is-start': (r.startIndex ?? 0) === gi, editable: editMode, compact: !editMode }]"
               @click="editMode && setStart(r, gi)"
             >
-              <div class="gcard-top">
+              <template v-if="editMode">
+                <div class="gcard-top">
+                  <span class="gi">{{ gi + 1 }}</span>
+                  <span v-if="(r.startIndex ?? 0) === gi" class="start-tag">起点</span>
+                  <button
+                    v-if="r.groups.length > 1"
+                    class="gdel"
+                    type="button"
+                    title="删除该组"
+                    @click.stop="removeGroup(r, gi)"
+                  >×</button>
+                </div>
+                <div class="gselects">
+                  <el-select
+                    v-for="(pid, pi) in group"
+                    :key="pi"
+                    v-model="group[pi]"
+                    size="small"
+                    :placeholder="`选${pi + 1}人`"
+                    @click.stop
+                  >
+                    <el-option v-for="p in persons" :key="p.id" :label="p.name" :value="p.id" />
+                  </el-select>
+                </div>
+              </template>
+              <template v-else>
                 <span class="gi">{{ gi + 1 }}</span>
+                <span class="names-text" :title="groupNames(group).join(' / ')">{{ groupNames(group).join(' / ') }}</span>
                 <span v-if="(r.startIndex ?? 0) === gi" class="start-tag">起点</span>
-                <button
-                  v-if="editMode && r.groups.length > 1"
-                  class="gdel"
-                  type="button"
-                  title="删除该组"
-                  @click.stop="removeGroup(r, gi)"
-                >×</button>
-              </div>
-              <div v-if="editMode" class="gselects">
-                <el-select
-                  v-for="(pid, pi) in group"
-                  :key="pi"
-                  v-model="group[pi]"
-                  size="small"
-                  :placeholder="`选${pi + 1}人`"
-                  @click.stop
-                >
-                  <el-option v-for="p in persons" :key="p.id" :label="p.name" :value="p.id" />
-                </el-select>
-              </div>
-              <div v-else class="gnames">
-                <span v-for="(n, ni) in groupNames(group)" :key="ni" class="name-chip">{{ n }}</span>
-              </div>
+              </template>
             </div>
           </div>
         </div>
@@ -687,16 +691,12 @@ onMounted(load)
               <div
                 v-for="(group, gi) in r.groups"
                 :key="gi"
-                class="gcard"
+                class="gcard compact"
                 :class="[groupColorClass(gi), { 'is-start': gi === 0 }]"
               >
-                <div class="gcard-top">
-                  <span class="gi">{{ gi + 1 }}</span>
-                  <span v-if="gi === 0" class="start-tag">起点</span>
-                </div>
-                <div class="gnames">
-                  <span v-for="(n, ni) in groupNames(group)" :key="ni" class="name-chip">{{ n }}</span>
-                </div>
+                <span class="gi">{{ gi + 1 }}</span>
+                <span class="names-text" :title="groupNames(group).join(' / ')">{{ groupNames(group).join(' / ') }}</span>
+                <span v-if="gi === 0" class="start-tag">起点</span>
               </div>
             </div>
           </div>
@@ -768,8 +768,9 @@ onMounted(load)
   display: flex; align-items: stretch; gap: 12px;
   background: #fff; border: 1px solid #ebeef5; border-radius: 6px; padding: 8px 12px;
 }
-.shift-label { display: flex; align-items: flex-start; gap: 6px; width: 126px; flex: none; padding-top: 4px; }
+.shift-label { display: flex; align-items: flex-start; gap: 6px; width: 170px; flex: none; padding-top: 4px; }
 .shift-meta { min-width: 0; }
+.shift-meta .dim { white-space: nowrap; }
 .shift-name { font-weight: 500; font-size: 14px; }
 .shift-hint { margin-top: 2px; font-size: 12px; color: #409eff; }
 .color-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; margin-top: 6px; }
@@ -777,7 +778,7 @@ onMounted(load)
 .gcards { display: flex; flex-wrap: nowrap; align-items: stretch; gap: 8px; flex: 1; min-width: 0; overflow-x: auto; padding-bottom: 2px; }
 .gcard {
   box-sizing: border-box;
-  flex: 1 1 0; min-width: 108px; max-width: 220px; min-height: 64px;
+  flex: 1 1 0; min-width: 96px; max-width: 220px; min-height: 64px;
   display: flex; flex-direction: column; justify-content: center; gap: 4px;
   padding: 4px 8px; border: 1px solid #dcdfe6; border-left: 3px solid var(--g, #409eff);
   border-radius: 6px; background: #fff;
@@ -790,8 +791,8 @@ onMounted(load)
 .start-tag { margin-left: auto; padding: 0 6px; border: 1px solid #dcdfe6; border-radius: 10px; background: #f4f4f5; color: #303133; font-size: 12px; line-height: 18px; }
 .gdel { margin-left: auto; border: 0; background: transparent; color: #909399; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
 .gdel:hover { color: #f56c6c; }
-.gnames { display: flex; flex-wrap: wrap; gap: 4px; }
-.name-chip { background: #f4f4f5; color: #606266; padding: 1px 6px; border-radius: 4px; font-size: 12px; font-weight: 500; }
+.gcard.compact { flex-direction: row; align-items: center; min-height: 34px; }
+.names-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #303133; }
 .gselects { display: flex; flex-direction: column; gap: 4px; }
 .gselects :deep(.el-select) { width: 100%; }
 .add-link { margin-top: 4px; padding: 0; border: 0; background: transparent; color: #409eff; font-size: 12px; cursor: pointer; text-align: left; }
