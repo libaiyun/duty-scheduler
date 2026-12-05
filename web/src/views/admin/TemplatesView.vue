@@ -12,8 +12,8 @@ import type {
 /** UI 内部结构：每个班次一行，每组是一个人员数组 */
 type Group = number[]
 type ShiftRow = { shift_def_id: number; groups: Group[]; startIndex: number }
-type PreviewCell = { names: string[]; warn: boolean }
-type PreviewDay = { date: string; weekday: string; warn: boolean; cells: PreviewCell[] }
+type PreviewCell = { names: string[]; groupIndex: number }
+type PreviewDay = { date: string; weekday: string; cells: PreviewCell[] }
 
 const PREVIEW_DAYS = 12
 const DAYS_OPTIONS = [30, 90, 180, 365]
@@ -118,23 +118,14 @@ function buildPreview(source: ShiftRow[], startStr: string, days = PREVIEW_DAYS)
   const out: PreviewDay[] = []
   for (let d = 0; d < days; d++) {
     const date = start.add(d, 'day')
-    const dayGroups: Group[] = source.map((r) => {
+    const cells: PreviewCell[] = source.map((r) => {
       const len = r.groups.length
-      if (!len) return []
-      return r.groups[((r.startIndex ?? 0) + d) % len] ?? []
+      if (!len) return { names: [], groupIndex: 0 }
+      const idx = ((r.startIndex ?? 0) + d) % len
+      const grp = r.groups[idx] ?? []
+      return { names: grp.map((pid) => personName(pid)), groupIndex: idx }
     })
-    const counts = new Map<number, number>()
-    for (const grp of dayGroups) {
-      for (const pid of grp) {
-        if (pid) counts.set(pid, (counts.get(pid) ?? 0) + 1)
-      }
-    }
-    const warn = [...counts.values()].some((c) => c > 1)
-    const cells = dayGroups.map((grp) => ({
-      names: grp.map((pid) => personName(pid)),
-      warn: grp.some((pid) => pid !== 0 && (counts.get(pid) ?? 0) > 1),
-    }))
-    out.push({ date: date.format('YYYY-MM-DD'), weekday: weekCN[date.day()], warn, cells })
+    out.push({ date: date.format('YYYY-MM-DD'), weekday: weekCN[date.day()], cells })
   }
   return out
 }
@@ -171,6 +162,10 @@ function personName(pid: number): string {
 
 function groupNames(group: Group): string[] {
   return group.map((pid) => personName(pid))
+}
+
+function groupColorClass(index: number): string {
+  return `g${(index % 4) + 1}`
 }
 
 function groupFilled(group: Group): boolean {
@@ -442,7 +437,6 @@ onMounted(load)
     <div class="page-title">
       <div class="title-left">
         <h3>排班模板</h3>
-        <span v-if="roomName" class="room-name">{{ roomName }}</span>
         <el-tag v-if="!template" size="small" type="info">未配置</el-tag>
         <template v-else>
           <el-tag v-if="currentVersion" size="small" type="success">已发布 v{{ currentVersion.version_number }}</el-tag>
@@ -519,44 +513,48 @@ onMounted(load)
         <div v-for="r in orderedRows" :key="r.shift_def_id" class="shift-card">
           <div class="shift-label">
             <span class="color-dot" :style="{ background: shiftMap[r.shift_def_id]?.color ?? '#409eff' }" />
-            <span class="shift-name">{{ shiftMap[r.shift_def_id]?.name ?? `班次${r.shift_def_id}` }}</span>
-            <span class="dim">{{ fmtTime(shiftMap[r.shift_def_id]) }} · {{ shiftMap[r.shift_def_id]?.required_count }} 人/班</span>
+            <div class="shift-meta">
+              <div class="shift-name">{{ shiftMap[r.shift_def_id]?.name ?? `班次${r.shift_def_id}` }}</div>
+              <div class="dim">{{ fmtTime(shiftMap[r.shift_def_id]) }} · {{ shiftMap[r.shift_def_id]?.required_count }} 人/班</div>
+              <div v-if="editMode" class="shift-hint">点击组设起点</div>
+              <button v-if="editMode" class="add-link" type="button" @click="addGroup(r)">+ 加一组</button>
+            </div>
           </div>
           <div class="gcards">
             <div
               v-for="(group, gi) in r.groups"
               :key="gi"
               class="gcard"
-              :class="{ 'is-start': (r.startIndex ?? 0) === gi, editable: editMode }"
+              :class="[groupColorClass(gi), { 'is-start': (r.startIndex ?? 0) === gi, editable: editMode }]"
               @click="editMode && setStart(r, gi)"
             >
-              <span class="gi">{{ gi + 1 }}</span>
-              <template v-if="editMode">
+              <div class="gcard-top">
+                <span class="gi">{{ gi + 1 }}</span>
+                <span v-if="(r.startIndex ?? 0) === gi" class="start-tag">起点</span>
+                <button
+                  v-if="editMode && r.groups.length > 1"
+                  class="gdel"
+                  type="button"
+                  title="删除该组"
+                  @click.stop="removeGroup(r, gi)"
+                >×</button>
+              </div>
+              <div v-if="editMode" class="gselects">
                 <el-select
                   v-for="(pid, pi) in group"
                   :key="pi"
                   v-model="group[pi]"
                   size="small"
-                  class="person-sel"
                   :placeholder="`选${pi + 1}人`"
                   @click.stop
                 >
                   <el-option v-for="p in persons" :key="p.id" :label="p.name" :value="p.id" />
                 </el-select>
-              </template>
-              <template v-else>
+              </div>
+              <div v-else class="gnames">
                 <span v-for="(n, ni) in groupNames(group)" :key="ni" class="name-chip">{{ n }}</span>
-              </template>
-              <el-tag v-if="(r.startIndex ?? 0) === gi" size="small" type="success" effect="plain">起点</el-tag>
-              <el-button
-                v-if="editMode && r.groups.length > 1"
-                text
-                type="danger"
-                size="small"
-                @click.stop="removeGroup(r, gi)"
-              >×</el-button>
+              </div>
             </div>
-            <el-button v-if="editMode" class="add-group" text type="primary" size="small" @click="addGroup(r)">+ 加一组</el-button>
           </div>
         </div>
         <div v-if="!orderedRows.length" class="config-empty">暂无可配置班次，请先在「班次配置」中创建</div>
@@ -568,28 +566,37 @@ onMounted(load)
             预览未来 {{ PREVIEW_DAYS }} 天
             <span class="dim">· 生效日期 {{ previewStart || '—' }}</span>
           </span>
-          <span class="warn-legend">红底 = 同一人同一天上了两个班</span>
+          <span class="legend">
+            <span class="lg"><i class="sw g1" />1组</span>
+            <span class="lg"><i class="sw g2" />2组</span>
+            <span class="lg"><i class="sw g3" />3组</span>
+            <span class="lg"><i class="sw g4" />4组</span>
+          </span>
         </div>
         <div class="preview-scroll">
           <table class="preview-table">
             <thead>
               <tr>
-                <th class="date-col">日期 / 星期</th>
-                <th v-for="r in orderedRows" :key="r.shift_def_id">
-                  <span class="color-dot-sm" :style="{ background: shiftMap[r.shift_def_id]?.color ?? '#409eff' }" />
-                  {{ shiftMap[r.shift_def_id]?.name }}
-                  <span class="dim-sm">({{ fmtTime(shiftMap[r.shift_def_id]) }})</span>
+                <th class="date-col">班次</th>
+                <th v-for="(row, di) in previewRows" :key="di">
+                  <div class="date-str">{{ row.date.slice(5) }}</div>
+                  <div class="week-str" :class="{ weekend: row.weekday === '六' || row.weekday === '日' }">周{{ row.weekday }}</div>
                 </th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="(row, ri) in previewRows" :key="ri">
-                <td class="date-cell" :class="{ 'date-warn': row.warn }">
-                  <div class="date-str">{{ row.date.slice(5) }}</div>
-                  <div class="week-str" :class="{ weekend: row.weekday === '六' || row.weekday === '日' }">周{{ row.weekday }}</div>
-                </td>
-                <td v-for="(cell, si) in row.cells" :key="si" class="name-cell" :class="{ 'cell-warn': cell.warn }">
-                  <span v-for="(n, ni) in cell.names" :key="ni" class="name-chip-sm" :class="{ 'chip-warn': cell.warn }">{{ n }}</span>
+              <tr v-for="(r, si) in orderedRows" :key="r.shift_def_id">
+                <th class="row-head">
+                  <span class="color-dot-sm" :style="{ background: shiftMap[r.shift_def_id]?.color ?? '#409eff' }" />
+                  {{ shiftMap[r.shift_def_id]?.name }}
+                </th>
+                <td
+                  v-for="(row, di) in previewRows"
+                  :key="di"
+                  class="cell"
+                  :class="groupColorClass(row.cells[si]?.groupIndex ?? 0)"
+                >
+                  <span v-for="(n, ni) in (row.cells[si]?.names ?? [])" :key="ni" class="pn">{{ n }}</span>
                 </td>
               </tr>
             </tbody>
@@ -685,14 +692,25 @@ onMounted(load)
           <div v-for="r in orderedViewRows" :key="r.shift_def_id" class="shift-card">
             <div class="shift-label">
               <span class="color-dot" :style="{ background: shiftMap[r.shift_def_id]?.color ?? '#409eff' }" />
-              <span class="shift-name">{{ shiftMap[r.shift_def_id]?.name ?? `班次${r.shift_def_id}` }}</span>
-              <span class="dim">{{ fmtTime(shiftMap[r.shift_def_id]) }} · {{ r.groups.length }} 组循环</span>
+              <div class="shift-meta">
+                <div class="shift-name">{{ shiftMap[r.shift_def_id]?.name ?? `班次${r.shift_def_id}` }}</div>
+                <div class="dim">{{ fmtTime(shiftMap[r.shift_def_id]) }} · {{ r.groups.length }} 组循环</div>
+              </div>
             </div>
             <div class="gcards">
-              <div v-for="(group, gi) in r.groups" :key="gi" class="gcard" :class="{ 'is-start': gi === 0 }">
-                <span class="gi">{{ gi + 1 }}</span>
-                <span v-for="(n, ni) in groupNames(group)" :key="ni" class="name-chip">{{ n }}</span>
-                <el-tag v-if="gi === 0" size="small" type="success" effect="plain">起点</el-tag>
+              <div
+                v-for="(group, gi) in r.groups"
+                :key="gi"
+                class="gcard"
+                :class="[groupColorClass(gi), { 'is-start': gi === 0 }]"
+              >
+                <div class="gcard-top">
+                  <span class="gi">{{ gi + 1 }}</span>
+                  <span v-if="gi === 0" class="start-tag">起点</span>
+                </div>
+                <div class="gnames">
+                  <span v-for="(n, ni) in groupNames(group)" :key="ni" class="name-chip">{{ n }}</span>
+                </div>
               </div>
             </div>
           </div>
@@ -700,27 +718,37 @@ onMounted(load)
         <div class="pv-wrap">
           <div class="preview-head">
             <span>预览未来 {{ PREVIEW_DAYS }} 天 <span class="dim">· 生效日期 {{ viewVersion.effective_from }}</span></span>
-            <span class="warn-legend">红底 = 同一人同一天上了两个班</span>
+            <span class="legend">
+              <span class="lg"><i class="sw g1" />1组</span>
+              <span class="lg"><i class="sw g2" />2组</span>
+              <span class="lg"><i class="sw g3" />3组</span>
+              <span class="lg"><i class="sw g4" />4组</span>
+            </span>
           </div>
           <div class="preview-scroll">
             <table class="preview-table">
               <thead>
                 <tr>
-                  <th class="date-col">日期 / 星期</th>
-                  <th v-for="r in orderedViewRows" :key="r.shift_def_id">
-                    {{ shiftMap[r.shift_def_id]?.name }}
-                    <span class="dim-sm">({{ fmtTime(shiftMap[r.shift_def_id]) }})</span>
+                  <th class="date-col">班次</th>
+                  <th v-for="(row, di) in viewPreviewRows" :key="di">
+                    <div class="date-str">{{ row.date.slice(5) }}</div>
+                    <div class="week-str" :class="{ weekend: row.weekday === '六' || row.weekday === '日' }">周{{ row.weekday }}</div>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(row, ri) in viewPreviewRows" :key="ri">
-                  <td class="date-cell" :class="{ 'date-warn': row.warn }">
-                    <div class="date-str">{{ row.date.slice(5) }}</div>
-                    <div class="week-str" :class="{ weekend: row.weekday === '六' || row.weekday === '日' }">周{{ row.weekday }}</div>
-                  </td>
-                  <td v-for="(cell, si) in row.cells" :key="si" class="name-cell" :class="{ 'cell-warn': cell.warn }">
-                    <span v-for="(n, ni) in cell.names" :key="ni" class="name-chip-sm" :class="{ 'chip-warn': cell.warn }">{{ n }}</span>
+                <tr v-for="(r, si) in orderedViewRows" :key="r.shift_def_id">
+                  <th class="row-head">
+                    <span class="color-dot-sm" :style="{ background: shiftMap[r.shift_def_id]?.color ?? '#409eff' }" />
+                    {{ shiftMap[r.shift_def_id]?.name }}
+                  </th>
+                  <td
+                    v-for="(row, di) in viewPreviewRows"
+                    :key="di"
+                    class="cell"
+                    :class="groupColorClass(row.cells[si]?.groupIndex ?? 0)"
+                  >
+                    <span v-for="(n, ni) in (row.cells[si]?.names ?? [])" :key="ni" class="pn">{{ n }}</span>
                   </td>
                 </tr>
               </tbody>
@@ -735,7 +763,6 @@ onMounted(load)
 <style scoped>
 .title-left { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .title-left h3 { margin: 0; }
-.room-name { font-size: 13px; color: #606266; }
 .ops { display: flex; gap: 6px; flex-wrap: wrap; }
 .dim { color: #909399; font-size: 12px; }
 .dim-sm { color: #909399; font-size: 11px; font-weight: normal; }
@@ -744,7 +771,7 @@ onMounted(load)
 .config-card { margin-bottom: 12px; }
 .info-bar {
   display: flex; align-items: center; gap: 20px; flex-wrap: wrap;
-  padding: 10px 12px; margin-bottom: 12px;
+  padding: 8px 12px; margin-bottom: 12px;
   background: #fafbfc; border: 1px solid #ebeef5; border-radius: 6px;
 }
 .info-item { display: flex; align-items: center; gap: 6px; font-size: 13px; }
@@ -752,51 +779,70 @@ onMounted(load)
 
 .shift-cards { display: flex; flex-direction: column; gap: 8px; }
 .shift-card {
-  display: flex; align-items: flex-start; gap: 12px;
-  background: #fff; border: 1px solid #ebeef5; border-radius: 6px; padding: 10px 12px;
+  display: flex; align-items: stretch; gap: 12px;
+  background: #fff; border: 1px solid #ebeef5; border-radius: 6px; padding: 8px 12px;
 }
-.shift-label { display: flex; align-items: center; gap: 6px; width: 200px; flex: none; padding-top: 4px; flex-wrap: wrap; }
-.shift-name { font-weight: 500; }
-.color-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
-.color-dot-sm { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
-.gcards { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; flex: 1; }
+.shift-label { display: flex; align-items: flex-start; gap: 6px; width: 126px; flex: none; padding-top: 4px; }
+.shift-meta { min-width: 0; }
+.shift-name { font-weight: 500; font-size: 14px; }
+.shift-hint { margin-top: 2px; font-size: 12px; color: #409eff; }
+.color-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; margin-top: 6px; }
+.color-dot-sm { display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+.gcards { display: flex; flex-wrap: nowrap; align-items: stretch; gap: 8px; flex: 1; min-width: 0; overflow-x: auto; padding-bottom: 2px; }
 .gcard {
-  display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px;
-  border: 1px solid #dcdfe6; border-radius: 6px; background: #fff;
+  box-sizing: border-box;
+  flex: 1 1 0; min-width: 108px; max-width: 220px; min-height: 64px;
+  display: flex; flex-direction: column; justify-content: center; gap: 4px;
+  padding: 4px 8px; border: 1px solid #dcdfe6; border-left: 3px solid var(--g, #409eff);
+  border-radius: 6px; background: #fff;
 }
 .gcard.editable { cursor: pointer; }
-.gcard.editable:hover { border-color: #c6e2ff; background: #f5f9ff; }
-.gcard.is-start { border-color: var(--el-color-success); background: #f0f9eb; }
-.gcard .gi { font-size: 12px; color: #909399; min-width: 12px; text-align: center; }
-.person-sel { width: 92px; }
-.name-chip { background: #f0f9eb; color: #67c23a; padding: 2px 6px; border-radius: 4px; font-weight: 500; font-size: 13px; }
-.add-group { align-self: auto; }
+.gcard.editable:hover { background: #f5f9ff; }
+.gcard.is-start { box-shadow: inset 0 0 0 1px var(--g); }
+.gcard-top { display: flex; align-items: center; gap: 6px; }
+.gcard .gi { font-size: 12px; color: #909399; min-width: 12px; text-align: center; font-family: ui-monospace, Menlo, Consolas, monospace; }
+.start-tag { margin-left: auto; padding: 0 6px; border: 1px solid #dcdfe6; border-radius: 10px; background: #f4f4f5; color: #303133; font-size: 12px; line-height: 18px; }
+.gdel { margin-left: auto; border: 0; background: transparent; color: #909399; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px; }
+.gdel:hover { color: #f56c6c; }
+.gnames { display: flex; flex-wrap: wrap; gap: 4px; }
+.name-chip { background: #f4f4f5; color: #606266; padding: 1px 6px; border-radius: 4px; font-size: 12px; font-weight: 500; }
+.gselects { display: flex; flex-direction: column; gap: 4px; }
+.gselects :deep(.el-select) { width: 100%; }
+.add-link { margin-top: 4px; padding: 0; border: 0; background: transparent; color: #409eff; font-size: 12px; cursor: pointer; text-align: left; }
+.add-link:hover { color: #66b1ff; }
 .config-empty { padding: 20px; text-align: center; color: #c0c4cc; font-size: 13px; }
+
+.g1 { --g: #409eff; }
+.g2 { --g: #67c23a; }
+.g3 { --g: #e6a23c; }
+.g4 { --g: #9254de; }
 
 .pv-wrap { border-top: 1px dashed #ebeef5; margin-top: 12px; padding-top: 10px; }
 .preview-head {
   display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;
   margin-bottom: 8px; padding: 8px 12px; background: #fafbfc; border-radius: 4px; border: 1px solid #ebeef5;
 }
+.legend { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 12px; color: #909399; }
+.lg { display: inline-flex; align-items: center; gap: 4px; }
+.sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--g, #409eff); }
 .preview-scroll { border: 1px solid #ebeef5; border-radius: 6px; overflow-x: auto; }
-.preview-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.preview-table th, .preview-table td { border-bottom: 1px solid #ebeef5; padding: 6px 8px; text-align: center; }
+.preview-table { width: 100%; min-width: 620px; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
+.preview-table th, .preview-table td { border-bottom: 1px solid #ebeef5; padding: 4px; text-align: center; vertical-align: middle; }
+.preview-table tr:last-child th, .preview-table tr:last-child td { border-bottom: 0; }
 .preview-table thead th { background: #fafbfc; font-weight: 500; white-space: nowrap; font-size: 12px; color: #606266; }
-.date-col { width: 84px; }
-.date-cell { line-height: 1.4; }
+.date-col { width: 62px; }
+.preview-table tbody th { width: 62px; text-align: left; font-weight: 500; font-size: 12px; color: #303133; white-space: nowrap; }
 .date-str { font-weight: 500; color: #303133; font-size: 12px; }
 .week-str { font-size: 11px; color: #909399; }
 .week-str.weekend { color: #e6a23c; }
-.name-cell { text-align: center; }
-.name-chip-sm {
-  display: inline-block; margin: 1px 2px; background: #ecf5ff; color: #409eff;
-  padding: 1px 6px; border-radius: 4px; font-size: 12px; font-weight: 500; line-height: 1.5;
-}
-.name-chip-sm.chip-warn { background: #fef0f0; color: #f56c6c; }
-.preview-table td.cell-warn, .preview-table td.date-warn { background: #fef0f0; }
-.warn-legend { font-size: 12px; color: #f56c6c; }
-.warn-text { color: #e6a23c; }
+.cell { height: 44px; }
+.cell .pn { display: block; font-size: 12px; color: #303133; }
+.preview-table td.g1 { background: rgba(64, 158, 255, 0.12); }
+.preview-table td.g2 { background: rgba(103, 194, 58, 0.12); }
+.preview-table td.g3 { background: rgba(230, 162, 60, 0.12); }
+.preview-table td.g4 { background: rgba(146, 84, 222, 0.12); }
 .preview-empty { padding: 20px; text-align: center; color: #c0c4cc; font-size: 13px; }
+.warn-text { color: #e6a23c; }
 
 .publish-title { font-weight: 600; font-size: 14px; margin-bottom: 8px; }
 .publish-table { width: 100%; margin: 8px 0; font-size: 13px; line-height: 1.9; }
