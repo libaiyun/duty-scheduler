@@ -12,8 +12,7 @@ const router = useRouter()
 const step = ref(0)
 const form = ref({ station_name: '', room_name: '' })
 const counts = ref({ shifts: 0, persons: 0, templates: 0 })
-const templates = ref<TemplateOut[]>([])
-const chosen = ref<number | null>(null)
+const template = ref<TemplateOut | null>(null)
 const hasOrg = ref(false)
 const isAdmin = computed(() => auth.isAdmin)
 const isDirector = computed(() => auth.isDirector)
@@ -33,12 +32,10 @@ async function load(): Promise<void> {
 
   if (isDirector.value) {
     // director 不调 stations（admin only），直接加载本机房班次/人员/模板
-    const [shifts, persons, tpls] = await Promise.all([api.shifts(), api.persons(), api.templates()])
-    counts.value = { shifts: shifts.length, persons: persons.length, templates: tpls.length }
-    templates.value = tpls
-    // 默认选 effective_from 最新的模板（模板是日期链）
-    const sorted = [...tpls].sort((a, b) => b.effective_from.localeCompare(a.effective_from))
-    chosen.value = sorted[0]?.id ?? null
+    const [shifts, persons] = await Promise.all([api.shifts(), api.persons()])
+    const tpl = await api.template().catch(() => null)
+    counts.value = { shifts: shifts.length, persons: persons.length, templates: tpl ? 1 : 0 }
+    template.value = tpl
     step.value = 1
   }
 }
@@ -64,13 +61,13 @@ async function createOrg(): Promise<void> {
   step.value = 1
 }
 
-async function applyTemplate(): Promise<void> {
-  if (!chosen.value) {
+async function generateRoster(): Promise<void> {
+  if (!template.value) {
     ElMessage.warning('请先创建排班模板')
     return
   }
-  await api.applyTemplate(chosen.value)
-  ElMessage.success('已按模板生成排班，可到排班日历查看')
+  await api.extendRoster()
+  ElMessage.success('已生成排班，可到排班日历查看')
   step.value = 3
 }
 
@@ -122,13 +119,16 @@ onMounted(load)
         人员：<b>{{ counts.persons }}</b> 人；模板：<b>{{ counts.templates }}</b> 个。
       </p>
       <el-button @click="router.push('/admin/persons')">去添加人员</el-button>
-      <el-button @click="router.push('/admin/templates')">去创建模板</el-button>
+      <el-button @click="router.push('/admin/templates')">去创建/编辑模板</el-button>
       <div style="margin-top: 16px">
-        <el-select v-model="chosen" placeholder="选择要应用的模板" style="width: 240px">
-          <el-option v-for="t in templates" :key="t.id" :value="t.id"
-                     :label="`${t.name} · ${t.cycle_days} 天循环 · ${t.effective_from}`" />
-        </el-select>
-        <el-button type="primary" style="margin-left: 8px" @click="applyTemplate">生成排班</el-button>
+        <template v-if="template && template.current_version">
+          <el-tag type="success">当前 v{{ template.current_version.version_number }}</el-tag>
+          <span style="margin-left:8px;color:#606266">
+            {{ template.name }} · 循环 {{ template.current_version.cycle_days }} 天 · 生效 {{ template.current_version.effective_from }}
+          </span>
+          <el-button type="primary" style="margin-left: 12px" @click="generateRoster">生成排班</el-button>
+        </template>
+        <el-alert v-else type="warning" :closable="false" show-icon title="请先创建排班模板" />
       </div>
     </el-card>
 

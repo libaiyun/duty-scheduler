@@ -44,10 +44,29 @@ export interface TemplateIn {
   shifts: ShiftSequenceIn[]
 }
 
+export interface PersonGroup {
+  persons: number[]
+}
+
 export interface ShiftSequenceOut {
   shift_def_id: number
-  cycle_length: number
-  groups: number[][]  // [[pid, pid], [pid, pid], ...]
+  sequence: PersonGroup[]
+}
+
+export interface TemplateVersionSummary {
+  id: number
+  template_id: number
+  version_number: number
+  parent_version_id: number | null
+  effective_from: string
+  cycle_days: number
+  is_draft: boolean
+  is_current: boolean
+  created_at: string | null
+}
+
+export interface TemplateVersionOut extends TemplateVersionSummary {
+  shifts: ShiftSequenceOut[]
 }
 
 export interface TemplateOut {
@@ -55,10 +74,16 @@ export interface TemplateOut {
   room_id: number
   name: string
   description: string | null
-  cycle_days: number  // LCM 自动计算
+  current_version_id: number | null
+  current_version: TemplateVersionSummary | null
+  has_draft: boolean
+  draft_version: TemplateVersionSummary | null
+  versions: TemplateVersionSummary[]
+}
+
+export interface VersionCreateIn {
   effective_from: string
-  created_by: number | null
-  shifts: ShiftSequenceOut[]
+  shifts: ShiftSequenceIn[]
 }
 
 export interface RosterItem {

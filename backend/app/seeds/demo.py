@@ -4,14 +4,14 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import hash_password
-from app.models import CycleTemplate, CycleTemplateSlot, Person, Room, ShiftDefinition, Station
+from app.models import CycleTemplate, CycleTemplateSlot, CycleTemplateVersion, Person, Room, ShiftDefinition, Station
 from app.models.enums import Role
 from app.services.roster import expand_roster
 
 _TABLES = [
     "audit_logs", "messages", "duty_logs", "miniapp_bind_codes", "coverages",
     "swap_items", "swap_requests", "substitute_requests", "leave_request_items",
-    "leave_requests", "duty_shifts", "cycle_template_slots", "cycle_templates",
+    "leave_requests", "duty_shifts", "cycle_template_slots", "cycle_template_versions", "cycle_templates",
     "shift_definitions", "persons", "rooms", "stations", "holidays",
 ]
 
@@ -57,32 +57,37 @@ async def reset_demo(db: AsyncSession) -> dict:
     db.add_all(shifts)
     await db.flush()
 
-    template = CycleTemplate(room_id=room.id, version=1, cycle_days=12, effective_from=date.today(),
-                             created_by=director.id)
+    template = CycleTemplate(room_id=room.id, name="默认排班配方", created_by=director.id)
     db.add(template)
     await db.flush()
+    v1 = CycleTemplateVersion(template_id=template.id, version_number=1, parent_version_id=None,
+                              effective_from=date.today(), cycle_days=12, is_draft=False,
+                              created_by=director.id)
+    db.add(v1)
+    await db.flush()
+    template.current_version_id = v1.id
     # 早班 3 组循环: [李强], [王芳], [赵磊]
-    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[0].id,
+    db.add(CycleTemplateSlot(version_id=v1.id, shift_def_id=shifts[0].id,
                              sequence_index=0, person_index=0, person_id=ops[0].id))
-    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[0].id,
+    db.add(CycleTemplateSlot(version_id=v1.id, shift_def_id=shifts[0].id,
                              sequence_index=1, person_index=0, person_id=ops[1].id))
-    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[0].id,
+    db.add(CycleTemplateSlot(version_id=v1.id, shift_def_id=shifts[0].id,
                              sequence_index=2, person_index=0, person_id=ops[2].id))
     # 中班 4 组混合: [陈静], [李强], [王芳], [赵磊]
-    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[1].id,
+    db.add(CycleTemplateSlot(version_id=v1.id, shift_def_id=shifts[1].id,
                              sequence_index=0, person_index=0, person_id=ops[3].id))
-    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[1].id,
+    db.add(CycleTemplateSlot(version_id=v1.id, shift_def_id=shifts[1].id,
                              sequence_index=1, person_index=0, person_id=ops[0].id))
-    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[1].id,
+    db.add(CycleTemplateSlot(version_id=v1.id, shift_def_id=shifts[1].id,
                              sequence_index=2, person_index=0, person_id=ops[1].id))
-    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[1].id,
+    db.add(CycleTemplateSlot(version_id=v1.id, shift_def_id=shifts[1].id,
                              sequence_index=3, person_index=0, person_id=ops[2].id))
     # 晚班 3 组循环: [王芳], [赵磊], [李强]
-    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[2].id,
+    db.add(CycleTemplateSlot(version_id=v1.id, shift_def_id=shifts[2].id,
                              sequence_index=0, person_index=0, person_id=ops[1].id))
-    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[2].id,
+    db.add(CycleTemplateSlot(version_id=v1.id, shift_def_id=shifts[2].id,
                              sequence_index=1, person_index=0, person_id=ops[2].id))
-    db.add(CycleTemplateSlot(template_id=template.id, shift_def_id=shifts[2].id,
+    db.add(CycleTemplateSlot(version_id=v1.id, shift_def_id=shifts[2].id,
                              sequence_index=2, person_index=0, person_id=ops[0].id))
     await db.flush()
 

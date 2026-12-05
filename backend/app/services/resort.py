@@ -3,9 +3,9 @@ from datetime import date, timedelta
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import CycleTemplate, CycleTemplateSlot, DutyLog, DutyShift, ShiftDefinition
+from app.models import CycleTemplateSlot, CycleTemplateVersion, DutyLog, DutyShift, ShiftDefinition
 from app.models.enums import DutyStatus
-from app.services.roster import active_template_for
+from app.services.roster import active_version_for
 
 
 async def _has_business_ref(db: AsyncSession, ds: DutyShift) -> bool:
@@ -22,10 +22,10 @@ def _snapshot_from(ds: DutyShift, sh: ShiftDefinition) -> None:
     ds.required_count, ds.color = sh.required_count, sh.color
 
 
-async def _shift_sequence_map(db: AsyncSession, tpl: CycleTemplate) -> dict[int, list[CycleTemplateSlot]]:
+async def _shift_sequence_map(db: AsyncSession, version: CycleTemplateVersion) -> dict[int, list[CycleTemplateSlot]]:
     """按 shift_def_id 分组返回 slots，每组内部按 sequence_index + person_index 排序。"""
     rows = (await db.execute(
-        select(CycleTemplateSlot).where(CycleTemplateSlot.template_id == tpl.id)
+        select(CycleTemplateSlot).where(CycleTemplateSlot.version_id == version.id)
     )).scalars().all()
     out: dict[int, list[CycleTemplateSlot]] = {}
     for s in rows:
@@ -36,22 +36,22 @@ async def _shift_sequence_map(db: AsyncSession, tpl: CycleTemplate) -> dict[int,
 
 
 async def resort_roster(db: AsyncSession, room_id: int, start: date, days: int = 90,
-                        force_template_id: int | None = None) -> list[DutyShift]:
-    """按当前生效模板对 [start, start+days) 增量对账，返回被标记冲突的排班行。
-    
-    force_template_id: 如果传了，强制用这个模板排所有天（忽略日期匹配）。
+                        force_version_id: int | None = None) -> list[DutyShift]:
+    """按当前生效版本对 [start, start+days) 增量对账，返回被标记冲突的排班行。
+
+    force_version_id: 如果传了，强制用这个版本排所有天（publish 时用）。
     """
     conflicts: list[DutyShift] = []
-    forced_tpl: CycleTemplate | None = None
-    if force_template_id is not None:
-        forced_tpl = await db.get(CycleTemplate, force_template_id)
+    forced_version: CycleTemplateVersion | None = None
+    if force_version_id is not None:
+        forced_version = await db.get(CycleTemplateVersion, force_version_id)
 
     for offset in range(days):
         d = start + timedelta(days=offset)
-        tpl = forced_tpl if forced_tpl is not None else await active_template_for(db, room_id, d)
-        if tpl is None:
+        version = forced_version if forced_version is not None else await active_version_for(db, room_id, d)
+        if version is None:
             continue
-        shift_map = await _shift_sequence_map(db, tpl)
+        shift_map = await _shift_sequence_map(db, version)
 
         existing = (await db.execute(
             select(DutyShift).where(DutyShift.room_id == room_id, DutyShift.duty_date == d)
@@ -76,7 +76,8 @@ async def resort_roster(db: AsyncSession, room_id: int, start: date, days: int =
                     db.add(DutyShift(
                         room_id=room_id, duty_date=d, shift_def_id=sh.id, slot_index=person_index,
                         shift_name=sh.name, start_time=sh.start_time, end_time=sh.end_time,
-                        required_count=sh.required_count, color=sh.color, template_id=tpl.id,
+                        required_count=sh.required_count, color=sh.color,
+                        template_id=version.template_id, template_version_id=version.id,
                         original_person_id=slot.person_id, actual_person_id=slot.person_id,
                     ))
                     continue
@@ -87,17 +88,18 @@ async def resort_roster(db: AsyncSession, room_id: int, start: date, days: int =
                 else:
                     ds.original_person_id = slot.person_id
                     ds.actual_person_id = slot.person_id
-                    ds.template_id = tpl.id
+                    ds.template_id = version.template_id
+                    ds.template_version_id = version.id
                     _snapshot_from(ds, sh)
 
-        # 新模板不再有这个班次的处理
+        # 新版本不再有这个班次的处理
         existing_shift_ids = set(e.shift_def_id for e in existing)
         for shift_def_id in existing_shift_ids - set(shift_map.keys()):
             ds_list = [e for e in existing if e.shift_def_id == shift_def_id]
             for ds in ds_list:
                 if await _has_business_ref(db, ds):
                     ds.status = DutyStatus.conflict
-                    ds.conflict_reason = "新模板已删除该班次但存在业务引用"
+                    ds.conflict_reason = "新版本已删除该班次但存在业务引用"
                     conflicts.append(ds)
                 else:
                     await db.delete(ds)

@@ -1,36 +1,43 @@
 <script setup lang="ts">
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import { api } from '@/api/endpoints'
-import type { PersonOut, ShiftOut, TemplateOut } from '@/api/types'
+import type {
+  PersonOut, ShiftOut, TemplateOut, TemplateVersionOut, TemplateVersionSummary,
+} from '@/api/types'
 
 /** UI 内部结构：每个班次一行，每组是一个人员数组 */
-type Group = number[]  // person_id 数组，长度 = shift.required_count
+type Group = number[]
 type ShiftRow = { shift_def_id: number; groups: Group[] }
 
-const templates = ref<TemplateOut[]>([])
+const template = ref<TemplateOut | null>(null)
+const noTemplate = ref(false)
 const shifts = ref<ShiftOut[]>([])
 const persons = ref<PersonOut[]>([])
+const currentDetail = ref<TemplateVersionOut | null>(null)
 
-const dialog = ref(false)
-const activeTab = ref<'config' | 'preview'>('config')
-const mode = ref<'create' | 'copy' | 'edit'>('create')
-const editingId = ref<number | null>(null)
-const sourceLabel = ref('')
+// 草稿编辑器
+const editorOpen = ref(false)
+const createMode = ref(false)
 const nameInput = ref('')
-const descInput = ref('')
+const activeTab = ref<'config' | 'preview'>('config')
+const editing = ref<TemplateVersionOut | null>(null)
 const effectiveFrom = ref(dayjs().format('YYYY-MM-DD'))
 const rows = ref<ShiftRow[]>([])
 
-// 重排确认 dialog
-const applyDialog = ref(false)
-const applyTarget = ref<TemplateOut | null>(null)
-const applyDays = ref(90)
-const applyPreview = ref<{ actual_start: string; end_date: string; skipped_past_days: number; coverage_count: number; conflict_count: number; conflict_days: number; preset_effective_from: string } | null>(null)
-const applyLoading = ref(false)
+// 发布确认
+const publishDialog = ref(false)
+const publishDays = ref(90)
+const publishPreview = ref<{ actual_start: string; end_date: string; skipped_past_days: number; coverage_count: number; preset_effective_from: string } | null>(null)
+const publishLoading = ref(false)
 const DAYS_OPTIONS = [30, 90, 180, 365]
+
+// 版本历史抽屉 + 只读查看
+const historyOpen = ref(false)
+const viewVersion = ref<TemplateVersionOut | null>(null)
+const viewOpen = ref(false)
 
 const shiftMap = computed<Record<number, ShiftOut>>(() =>
   Object.fromEntries(shifts.value.map((s) => [s.id, s])),
@@ -38,8 +45,10 @@ const shiftMap = computed<Record<number, ShiftOut>>(() =>
 const personMap = computed<Record<number, string>>(() =>
   Object.fromEntries(persons.value.map((p) => [p.id, p.name])),
 )
+const versionsDesc = computed<TemplateVersionSummary[]>(() =>
+  [...(template.value?.versions ?? [])].sort((a, b) => b.version_number - a.version_number),
+)
 
-/** 系统自动计算的 LCM */
 const cycleDays = computed<number>(() => {
   const gcd = (a: number, b: number): number => (b === 0 ? a : gcd(b, a % b))
   const lcm = (a: number, b: number): number => (a * b) / gcd(a, b)
@@ -50,7 +59,6 @@ const cycleDays = computed<number>(() => {
   return acc
 })
 
-/** 预览：LCM 天展开后的 [ { date, weekday, shifts: [ [names...], ... ] } ] */
 const weekCN = ['日', '一', '二', '三', '四', '五', '六']
 const previewRows = computed(() => {
   if (!rows.value.length || !cycleDays.value || !effectiveFrom.value) return []
@@ -64,16 +72,11 @@ const previewRows = computed(() => {
       const grp = r.groups[seqIdx] ?? []
       return grp.map((pid) => personMap.value[pid] ?? '未选')
     })
-    out.push({
-      date: date.format('YYYY-MM-DD'),
-      weekday: weekCN[date.day()],
-      cells,
-    })
+    out.push({ date: date.format('YYYY-MM-DD'), weekday: weekCN[date.day()], cells })
   }
   return out
 })
 
-/** 班次的显示顺序（按开始时间） */
 const orderedRows = computed(() =>
   [...rows.value].sort((a, b) => {
     const sa = shiftMap.value[a.shift_def_id]
@@ -87,70 +90,104 @@ function fmtTime(s: ShiftOut): string {
   return `${s.start_time.slice(0, 5)}-${s.end_time <= s.start_time ? '次日' : ''}${s.end_time.slice(0, 5)}`
 }
 
-/** 把后端 TemplateOut 转成前端 rows */
-function tplToRows(tpl: TemplateOut): ShiftRow[] {
-  return tpl.shifts.map((s) => ({
+function versionToRows(v: TemplateVersionOut): ShiftRow[] {
+  return v.shifts.map((s) => ({
     shift_def_id: s.shift_def_id,
-    groups: s.groups.map((g) => [...g]),
+    groups: s.sequence.map((g) => [...g.persons]),
+  }))
+}
+
+function emptyRows(): ShiftRow[] {
+  return shifts.value.map((s) => ({
+    shift_def_id: s.id,
+    groups: [Array(s.required_count).fill(0)],
   }))
 }
 
 async function load(): Promise<void> {
-  const [tpls, sh, ps] = await Promise.all([api.templates(), api.shifts(), api.persons()])
-  templates.value = tpls
+  const [sh, ps] = await Promise.all([api.shifts(), api.persons()])
   shifts.value = sh.filter((s) => s.status === 'active').sort((a, b) => (a.start_time < b.start_time ? -1 : 1))
   persons.value = ps.filter((p) => p.status === 'active' && p.role !== 'admin')
+  try {
+    const tpl = await api.template()
+    template.value = tpl
+    noTemplate.value = false
+    if (tpl.current_version_id) {
+      currentDetail.value = await api.getVersion(tpl.id, tpl.current_version_id)
+    } else {
+      currentDetail.value = null
+    }
+  } catch {
+    template.value = null
+    noTemplate.value = true
+    currentDetail.value = null
+  }
 }
 
-function openCreate(): void {
-  mode.value = 'create'
-  editingId.value = null
-  sourceLabel.value = ''
-  nameInput.value = ''
-  descInput.value = ''
-  activeTab.value = 'config'
-  effectiveFrom.value = dayjs().format('YYYY-MM-DD')
-  rows.value = shifts.value.map((s) => ({
-    shift_def_id: s.id,
-    groups: [Array(s.required_count).fill(0)],  // 一组，每人占位 0
+function rowsPayload() {
+  return rows.value.map((r) => ({
+    shift_def_id: r.shift_def_id,
+    sequence: r.groups.map((g) => ({ persons: g })),
   }))
-  dialog.value = true
 }
 
-function openCopy(t: TemplateOut): void {
-  mode.value = 'copy'
-  editingId.value = null
-  sourceLabel.value = `基于「${t.name}」`
-  nameInput.value = `${t.name} · 副本`
-  descInput.value = t.description ?? ''
+/** 创建初始模板（机房尚无模板时） */
+function openCreate(): void {
+  createMode.value = true
   activeTab.value = 'config'
+  nameInput.value = '默认排班配方'
   effectiveFrom.value = dayjs().format('YYYY-MM-DD')
-  const src = tplToRows(t)
-  const srcMap = new Map(src.map((r) => [r.shift_def_id, r]))
-  rows.value = shifts.value.map((s) => {
-    const prev = srcMap.get(s.id)
-    if (prev) return { shift_def_id: s.id, groups: prev.groups.map((g) => [...g]) }
-    return { shift_def_id: s.id, groups: [Array(s.required_count).fill(0)] }
-  })
-  dialog.value = true
+  rows.value = emptyRows()
+  editorOpen.value = true
 }
 
-function openEdit(t: TemplateOut): void {
-  mode.value = 'edit'
-  editingId.value = t.id
-  sourceLabel.value = ''
-  nameInput.value = t.name
-  descInput.value = t.description ?? ''
-  activeTab.value = 'config'
-  effectiveFrom.value = t.effective_from
-  const src = tplToRows(t)
-  const srcMap = new Map(src.map((r) => [r.shift_def_id, r]))
-  rows.value = shifts.value.map((s) => {
-    const prev = srcMap.get(s.id)
-    if (prev) return { shift_def_id: s.id, groups: prev.groups.map((g) => [...g]) }
-    return { shift_def_id: s.id, groups: [Array(s.required_count).fill(0)] }
+async function submitCreate(): Promise<void> {
+  if (!nameInput.value.trim()) { ElMessage.warning('请填写模板名称'); return }
+  const missing = allFilled()
+  if (missing) { ElMessage.warning(missing); return }
+  await api.createTemplate({
+    name: nameInput.value.trim(), description: null,
+    effective_from: effectiveFrom.value, shifts: rowsPayload(),
   })
-  dialog.value = true
+  ElMessage.success('已创建初始模板并生成 90 天排班')
+  editorOpen.value = false
+  createMode.value = false
+  await load()
+}
+
+/** 打开草稿编辑器：有草稿则载入，否则从 current 复制创建新草稿 */
+async function openEditor(): Promise<void> {
+  if (!template.value) return
+  activeTab.value = 'config'
+  let draftId = template.value.draft_version?.id ?? null
+  if (!draftId && template.value.current_version_id && currentDetail.value) {
+    const created = await api.createVersion(template.value.id, {
+      effective_from: dayjs().format('YYYY-MM-DD'),
+      shifts: currentDetail.value.shifts.map((s) => ({
+        shift_def_id: s.shift_def_id,
+        sequence: s.sequence.map((g) => ({ persons: [...g.persons] })),
+      })),
+    })
+    draftId = created.id
+  }
+  if (!draftId) {
+    // 没有 current 也没有草稿（极端）：直接建空草稿
+    const created = await api.createVersion(template.value.id, {
+      effective_from: dayjs().format('YYYY-MM-DD'),
+      shifts: emptyRows().map((r) => ({ shift_def_id: r.shift_def_id, sequence: r.groups.map((g) => ({ persons: g })) })),
+    })
+    draftId = created.id
+  }
+  await loadDraft(draftId)
+  editorOpen.value = true
+}
+
+async function loadDraft(versionId: number): Promise<void> {
+  if (!template.value) return
+  const v = await api.getVersion(template.value.id, versionId)
+  editing.value = v
+  effectiveFrom.value = v.effective_from
+  rows.value = versionToRows(v)
 }
 
 function addGroup(row: ShiftRow): void {
@@ -162,7 +199,6 @@ function addGroup(row: ShiftRow): void {
 function removeGroup(row: ShiftRow, idx: number): void {
   row.groups.splice(idx, 1)
   if (row.groups.length === 0) {
-    // 至少保留一组
     const shift = shiftMap.value[row.shift_def_id]
     if (shift) row.groups.push(Array(shift.required_count).fill(0))
   }
@@ -189,104 +225,92 @@ function allFilled(): string | null {
   return null
 }
 
-async function submit(): Promise<void> {
-  if (!nameInput.value.trim()) {
-    ElMessage.warning('请填写模板名称')
-    return
-  }
+async function saveDraft(): Promise<void> {
+  if (!template.value || !editing.value) return
   const missing = allFilled()
-  if (missing) {
-    ElMessage.warning(missing)
-    return
-  }
-  const shiftsPayload = rows.value.map((r) => ({
-    shift_def_id: r.shift_def_id,
-    sequence: r.groups.map((g) => ({ persons: g })),
-  }))
+  if (missing) { ElMessage.warning(missing); return }
+  await api.patchVersion(template.value.id, editing.value.id, {
+    effective_from: effectiveFrom.value,
+    shifts: rowsPayload(),
+  })
+  ElMessage.success('草稿已保存')
+  await load()
+  await loadDraft(editing.value.id)
+}
 
+async function discardDraft(): Promise<void> {
+  if (!template.value || !editing.value) return
   try {
-    if (mode.value === 'edit' && editingId.value !== null) {
-      await api.patchTemplate(editingId.value, {
-        name: nameInput.value.trim(),
-        description: descInput.value.trim() || null,
-        effective_from: effectiveFrom.value,
-        shifts: shiftsPayload,
-      })
-      ElMessage.success('模板已更新')
-    } else {
-      await api.createTemplate({
-        name: nameInput.value.trim(),
-        description: descInput.value.trim() || null,
-        effective_from: effectiveFrom.value,
-        shifts: shiftsPayload,
-      })
-      ElMessage.success('模板已创建')
-    }
-  } catch {
-    return
-  }
-  dialog.value = false
+    await ElMessageBox.confirm('确定放弃这份未发布的草稿吗？', '放弃草稿', { type: 'warning' })
+  } catch { return }
+  await api.deleteVersion(template.value.id, editing.value.id)
+  ElMessage.success('草稿已删除')
+  editorOpen.value = false
+  editing.value = null
   await load()
 }
 
-async function apply(t: TemplateOut): Promise<void> {
-  applyTarget.value = t
-  applyDays.value = 90
-  applyDialog.value = true
-  await refreshApplyPreview()
+async function openPublish(): Promise<void> {
+  if (!template.value || !editing.value) return
+  const missing = allFilled()
+  if (missing) { ElMessage.warning(missing); return }
+  publishDays.value = 90
+  publishDialog.value = true
+  await refreshPublishPreview()
 }
 
-async function refreshApplyPreview(): Promise<void> {
-  if (!applyTarget.value) return
-  applyPreview.value = await api.applyTemplatePreview(applyTarget.value.id, applyDays.value)
+async function refreshPublishPreview(): Promise<void> {
+  if (!template.value || !editing.value) return
+  publishPreview.value = await api.previewVersion(template.value.id, editing.value.id, publishDays.value)
 }
 
-async function confirmApply(): Promise<void> {
-  if (!applyTarget.value) return
-  applyLoading.value = true
+async function confirmPublish(): Promise<void> {
+  if (!template.value || !editing.value) return
+  publishLoading.value = true
   try {
-    const res = await api.applyTemplate(applyTarget.value.id, applyDays.value)
-    const note = res.actual_start !== applyTarget.value.effective_from
-      ? `（实际从 ${res.actual_start} 开始，跳过已过日期）`
+    // 先保存草稿内容再发布
+    await api.patchVersion(template.value.id, editing.value.id, {
+      effective_from: effectiveFrom.value,
+      shifts: rowsPayload(),
+    })
+    const res = await api.publishVersion(template.value.id, editing.value.id, publishDays.value)
+    const note = res.actual_start !== effectiveFrom.value
+      ? `（实际从 ${res.actual_start} 开始）`
       : ''
     if (res.conflict_count > 0) {
-      ElMessage.warning(`重排完成：${res.conflict_count} 个班次冲突被跳过${note}`)
+      ElMessage.warning(`已发布 v${res.version_number}：${res.conflict_count} 个班次冲突被跳过${note}`)
     } else {
-      ElMessage.success(`已应用「${applyTarget.value.name}」重排 ${applyDays.value} 天排班${note}`)
+      ElMessage.success(`已发布 v${res.version_number} 并重排 ${res.days} 天排班${note}`)
     }
-    applyDialog.value = false
+    publishDialog.value = false
+    editorOpen.value = false
+    editing.value = null
     await load()
   } finally {
-    applyLoading.value = false
+    publishLoading.value = false
   }
 }
 
-async function remove(t: TemplateOut): Promise<void> {
-  try {
-    await ElMessageBox.confirm(
-      `确定删除模板「${t.name}」吗？此操作不可恢复。已排好的班次不会受到影响。`,
-      '删除模板',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  try {
-    await api.deleteTemplate(t.id)
-    ElMessage.success('已删除')
-    await load()
-  } catch {}
+async function openView(v: TemplateVersionSummary): Promise<void> {
+  if (!template.value) return
+  viewVersion.value = await api.getVersion(template.value.id, v.id)
+  viewOpen.value = true
 }
 
-/** 后端版本展示用：把 groups 展平成可读序列 */
-function readableSequence(t: TemplateOut): string {
-  return t.shifts
-    .map((s) => {
-      const sh = shiftMap.value[s.shift_def_id]
-      const names = s.groups.map((g) => g.map((p) => personMap.value[p] ?? `#${p}`).join('/'))
-      return `${sh?.name ?? `班次${s.shift_def_id}`}(${s.cycle_length}): ${names.join(' → ')}`
-    })
-    .join('；')
+async function restoreAsDraft(v: TemplateVersionSummary): Promise<void> {
+  if (!template.value) return
+  const created = await api.restoreVersion(template.value.id, v.id)
+  ElMessage.success(`已基于 v${v.version_number} 创建草稿 v${created.version_number}`)
+  historyOpen.value = false
+  await load()
+  await loadDraft(created.id)
+  editorOpen.value = true
+}
+
+function versionTag(v: TemplateVersionSummary): { type: string; text: string } {
+  if (v.is_current) return { type: 'success', text: '当前生效' }
+  if (v.is_draft) return { type: 'warning', text: '草稿' }
+  return { type: 'info', text: '历史' }
 }
 
 onMounted(load)
@@ -295,79 +319,71 @@ onMounted(load)
 <template>
   <div class="page">
     <div class="page-title">
-      <h3>排班模板</h3>
-      <el-button type="primary" @click="openCreate">新建模板</el-button>
+      <h3>排班模板 · 版本历史</h3>
+      <el-button type="primary" @click="noTemplate ? openCreate() : openEditor()">
+        {{ noTemplate ? '创建初始模板' : '编辑配方' }}
+      </el-button>
     </div>
 
-    <el-empty v-if="!templates.length" description="暂无模板，点击右上角新建" />
+    <el-empty v-if="noTemplate" description="机房尚未配置排班模板，点击右上角创建">
+      <el-button type="primary" @click="openCreate">创建初始模板</el-button>
+    </el-empty>
 
-    <el-card v-for="t in templates" :key="t.id" class="tpl">
+    <el-card v-if="template" class="tpl">
       <div class="head">
         <div class="meta">
-          <span class="preset-name">{{ t.name }}</span>
-          <span class="dim">循环周期 {{ t.cycle_days }} 天 · 生效 {{ t.effective_from }}</span>
+          <span class="preset-name">{{ template.name }}</span>
+          <template v-if="template.current_version">
+            <el-tag size="small" type="success">当前 v{{ template.current_version.version_number }}</el-tag>
+            <span class="dim">循环周期 {{ template.current_version.cycle_days }} 天 · 生效 {{ template.current_version.effective_from }}</span>
+          </template>
+          <span v-else class="dim">暂无生效版本</span>
+          <el-tag v-if="template.has_draft" size="small" type="warning" style="margin-left:4px">
+            有未发布草稿 v{{ template.draft_version?.version_number }}
+          </el-tag>
         </div>
         <div class="ops">
-          <el-button size="small" type="primary" @click="apply(t)">重排应用</el-button>
-          <el-button size="small" @click="openEdit(t)">编辑</el-button>
-          <el-button size="small" @click="openCopy(t)">复制</el-button>
-          <el-button size="small" type="danger" @click="remove(t)">删除</el-button>
+          <el-button size="small" @click="historyOpen = true">版本历史</el-button>
         </div>
       </div>
 
-      <!-- 只读展示：每个班次的序列 -->
-      <div class="shift-cards">
-        <div v-for="s in t.shifts" :key="s.shift_def_id" class="shift-card">
+      <!-- 当前版本序列只读展示 -->
+      <div v-if="currentDetail" class="shift-cards">
+        <div v-for="s in currentDetail.shifts" :key="s.shift_def_id" class="shift-card">
           <div class="shift-label">
             <span class="color-dot" :style="{ background: shiftMap[s.shift_def_id]?.color ?? '#409eff' }" />
             {{ shiftMap[s.shift_def_id]?.name ?? `班次${s.shift_def_id}` }}
-            <span class="dim">({{ fmtTime(shiftMap[s.shift_def_id]) }} · {{ s.cycle_length }}组循环)</span>
+            <span class="dim">({{ fmtTime(shiftMap[s.shift_def_id]) }} · {{ s.sequence.length }}组循环)</span>
           </div>
           <div class="seq-flow">
-            <span
-              v-for="(g, gi) in s.groups"
-              :key="gi"
-              class="seq-node"
-              :class="{ filled: groupFilled(g) }"
-            >
-              <span v-for="(pid, pi) in g" :key="pi" class="name-chip">
+            <span v-for="(g, gi) in s.sequence" :key="gi" class="seq-node" :class="{ filled: groupFilled(g.persons) }">
+              <span v-for="(pid, pi) in g.persons" :key="pi" class="name-chip">
                 {{ personName(pid) }}
-                <span v-if="pi < g.length - 1">/</span>
+                <span v-if="pi < g.persons.length - 1">/</span>
               </span>
-              <span v-if="gi < s.groups.length - 1" class="arrow">→</span>
+              <span v-if="gi < s.sequence.length - 1" class="arrow">→</span>
             </span>
           </div>
         </div>
       </div>
     </el-card>
 
-    <!-- 新建 / 复制 对话框 -->
-    <el-dialog
-      v-model="dialog"
-      :title="mode === 'create' ? '新建模板' : mode === 'edit' ? '编辑模板' : `复制模板 ${sourceLabel ? '· ' + sourceLabel : ''}`"
-      width="960px"
-      top="3vh"
-    >
+    <!-- 草稿编辑器 -->
+    <el-dialog v-model="editorOpen" :title="createMode ? '创建初始排班配方' : '编辑配方（草稿）'" width="960px" top="3vh">
       <el-tabs v-model="activeTab" class="dialog-tabs">
         <el-tab-pane label="序列配置" name="config">
           <el-form label-width="90px" inline>
-            <el-form-item label="模板名称" required>
-              <el-input v-model="nameInput" placeholder="如：常规排班、春节模式" maxlength="80" style="width:220px" />
+            <el-form-item v-if="createMode" label="模板名称" required>
+              <el-input v-model="nameInput" placeholder="如：常规排班" maxlength="80" style="width:220px" />
             </el-form-item>
-            <el-form-item label="描述">
-              <el-input v-model="descInput" placeholder="可选说明" maxlength="200" style="width:220px" />
-            </el-form-item>
-          </el-form>
-          <el-form label-width="90px" inline>
             <el-form-item label="生效日期">
               <el-date-picker v-model="effectiveFrom" type="date" value-format="YYYY-MM-DD" />
             </el-form-item>
             <el-form-item label="循环周期">
               <el-tag type="info" effect="plain">LCM {{ cycleDays || '自动计算' }} 天</el-tag>
-              <span class="dim" style="margin-left: 8px">（系统自动计算）</span>
+              <span class="dim" style="margin-left: 8px">（系统自动计算，不填）</span>
             </el-form-item>
           </el-form>
-
           <div class="shift-edit-list">
             <div v-for="r in rows" :key="r.shift_def_id" class="shift-edit-card">
               <div class="shift-head">
@@ -375,7 +391,6 @@ onMounted(load)
                 <strong>{{ shiftMap[r.shift_def_id]?.name }}</strong>
                 <span class="dim">{{ fmtTime(shiftMap[r.shift_def_id]) }} · 每班次 {{ shiftMap[r.shift_def_id]?.required_count }} 人</span>
               </div>
-
               <div class="groups-wrap">
                 <div v-for="(group, gi) in r.groups" :key="gi" class="group-row">
                   <span class="group-label">第 {{ gi + 1 }} 组</span>
@@ -420,9 +435,7 @@ onMounted(load)
                 <tr v-for="(row, ri) in previewRows" :key="ri">
                   <td class="date-cell">
                     <div class="date-str">{{ row.date.slice(5) }}</div>
-                    <div class="week-str" :class="{ weekend: row.weekday === '六' || row.weekday === '日' }">
-                      周{{ row.weekday }}
-                    </div>
+                    <div class="week-str" :class="{ weekend: row.weekday === '六' || row.weekday === '日' }">周{{ row.weekday }}</div>
                   </td>
                   <td v-for="(names, si) in row.cells" :key="si" class="name-cell">
                     <span v-for="(n, ni) in names" :key="ni" class="name-chip-sm">{{ n }}</span>
@@ -436,43 +449,95 @@ onMounted(load)
       </el-tabs>
 
       <template #footer>
-        <el-button @click="dialog = false">取消</el-button>
-        <el-button v-if="activeTab === 'config'" type="success" plain @click="activeTab = 'preview'">预览展开 →</el-button>
-        <el-button type="primary" @click="submit">创建</el-button>
+        <template v-if="createMode">
+          <el-button @click="editorOpen = false">取消</el-button>
+          <el-button v-if="activeTab === 'config'" type="success" plain @click="activeTab = 'preview'">预览展开 →</el-button>
+          <el-button type="primary" @click="submitCreate">创建</el-button>
+        </template>
+        <template v-else>
+          <el-button type="danger" plain @click="discardDraft">放弃草稿</el-button>
+          <el-button @click="saveDraft">保存草稿</el-button>
+          <el-button v-if="activeTab === 'config'" type="success" plain @click="activeTab = 'preview'">预览展开 →</el-button>
+          <el-button type="primary" @click="openPublish">发布并应用</el-button>
+        </template>
       </template>
     </el-dialog>
 
-    <!-- 重排确认对话框 -->
-    <el-dialog v-model="applyDialog" title="重排确认" width="520px" @open="refreshApplyPreview">
-      <div v-if="applyPreview" style="font-size:14px">
+    <!-- 发布确认 -->
+    <el-dialog v-model="publishDialog" title="发布确认" width="520px" @open="refreshPublishPreview">
+      <div v-if="publishPreview && editing" style="font-size:14px">
         <div style="font-weight:600;margin-bottom:8px">
-          即将应用模板 <b>「{{ applyTarget?.name }}」</b> 并覆盖未来排班
+          即将发布草稿 <b>v{{ editing.version_number }}</b> 并设为当前生效版本，覆盖未来排班
         </div>
-
         <el-form label-width="90px" inline style="margin:12px 0">
           <el-form-item label="排未来">
-            <el-radio-group v-model="applyDays" @change="refreshApplyPreview">
+            <el-radio-group v-model="publishDays" @change="refreshPublishPreview">
               <el-radio v-for="d in DAYS_OPTIONS" :key="d" :value="d">{{ d }} 天</el-radio>
             </el-radio-group>
           </el-form-item>
         </el-form>
-
         <table style="margin:8px 0;font-size:13px;line-height:1.9;width:100%">
-          <tr><td style="color:#909399;padding-right:12px;white-space:nowrap">模板生效</td><td><b>{{ applyPreview.preset_effective_from }}</b><span v-if="applyPreview.skipped_past_days > 0" style="color:#909399;font-size:12px;margin-left:8px">（跳过已过 {{ applyPreview.skipped_past_days }} 天）</span></td></tr>
-          <tr><td style="color:#909399;padding-right:12px;white-space:nowrap">实际展开</td><td>{{ applyPreview.actual_start }} → <b>{{ applyPreview.end_date }}</b>（{{ applyDays }} 天）</td></tr>
-          <tr><td style="color:#909399;padding-right:12px;white-space:nowrap">排班条目</td><td>约 <b>{{ applyPreview.coverage_count }}</b> 条</td></tr>
-          <tr><td style="color:#909399;padding-right:12px;white-space:nowrap">冲突提示</td><td>
-            <span v-if="applyPreview.conflict_count > 0" style="color:#e6a23c">⚠️ {{ applyPreview.conflict_count }} 个班次（跨 {{ applyPreview.conflict_days }} 天）有请假/换班/代班冲突，将保留原排班不覆盖</span>
-            <span v-else style="color:#67c23a">✅ 无冲突</span>
-          </td></tr>
+          <tr><td style="color:#909399;padding-right:12px;white-space:nowrap">版本生效</td><td><b>{{ publishPreview.preset_effective_from }}</b><span v-if="publishPreview.skipped_past_days > 0" style="color:#909399;font-size:12px;margin-left:8px">（跳过已过 {{ publishPreview.skipped_past_days }} 天）</span></td></tr>
+          <tr><td style="color:#909399;padding-right:12px;white-space:nowrap">实际展开</td><td>{{ publishPreview.actual_start }} → <b>{{ publishPreview.end_date }}</b>（{{ publishDays }} 天）</td></tr>
+          <tr><td style="color:#909399;padding-right:12px;white-space:nowrap">排班条目</td><td>约 <b>{{ publishPreview.coverage_count }}</b> 条</td></tr>
         </table>
-        <p style="color:#909399;font-size:12px;margin:0">确认后将覆盖未来 {{ applyDays }} 天排班。模板本身不会改变。</p>
+        <p style="color:#909399;font-size:12px;margin:0">发布后此版本不可删除；历史版本保留用于回溯。</p>
       </div>
       <div v-else style="text-align:center;color:#909399;padding:24px 0">加载预览中...</div>
       <template #footer>
-        <el-button @click="applyDialog = false">取消</el-button>
-        <el-button type="primary" :loading="applyLoading" @click="confirmApply">确认重排</el-button>
+        <el-button @click="publishDialog = false">取消</el-button>
+        <el-button type="primary" :loading="publishLoading" @click="confirmPublish">确认发布</el-button>
       </template>
+    </el-dialog>
+
+    <!-- 版本历史抽屉 -->
+    <el-drawer v-model="historyOpen" title="版本历史" size="420px">
+      <div class="timeline">
+        <div v-for="v in versionsDesc" :key="v.id" class="tl-item">
+          <div class="tl-dot" :class="{ current: v.is_current, draft: v.is_draft }" />
+          <div class="tl-body">
+            <div class="tl-head">
+              <span class="tl-ver">v{{ v.version_number }}</span>
+              <el-tag size="small" :type="versionTag(v).type">{{ versionTag(v).text }}</el-tag>
+            </div>
+            <div class="dim">生效 {{ v.effective_from }} · 循环 {{ v.cycle_days }} 天</div>
+            <div class="tl-ops">
+              <el-button link type="primary" size="small" @click="openView(v)">查看</el-button>
+              <el-button v-if="v.is_draft" link type="primary" size="small" @click="loadDraft(v.id); editorOpen = true">编辑</el-button>
+              <el-button v-if="v.is_draft" link type="danger" size="small" @click="discardDraft">删除</el-button>
+              <el-button v-if="!v.is_draft" link type="warning" size="small" @click="restoreAsDraft(v)">恢复为草稿</el-button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </el-drawer>
+
+    <!-- 版本只读查看 -->
+    <el-dialog v-model="viewOpen" title="版本详情" width="720px">
+      <div v-if="viewVersion" class="view-detail">
+        <div style="margin-bottom:12px">
+          <el-tag size="small" :type="versionTag(viewVersion).type">{{ versionTag(viewVersion).text }}</el-tag>
+          <span class="dim" style="margin-left:8px">v{{ viewVersion.version_number }} · 生效 {{ viewVersion.effective_from }} · 循环 {{ viewVersion.cycle_days }} 天</span>
+        </div>
+        <div class="shift-cards">
+          <div v-for="s in viewVersion.shifts" :key="s.shift_def_id" class="shift-card">
+            <div class="shift-label">
+              <span class="color-dot" :style="{ background: shiftMap[s.shift_def_id]?.color ?? '#409eff' }" />
+              {{ shiftMap[s.shift_def_id]?.name ?? `班次${s.shift_def_id}` }}
+              <span class="dim">({{ fmtTime(shiftMap[s.shift_def_id]) }} · {{ s.sequence.length }}组循环)</span>
+            </div>
+            <div class="seq-flow">
+              <span v-for="(g, gi) in s.sequence" :key="gi" class="seq-node" :class="{ filled: groupFilled(g.persons) }">
+                <span v-for="(pid, pi) in g.persons" :key="pi" class="name-chip">
+                  {{ personName(pid) }}
+                  <span v-if="pi < g.persons.length - 1">/</span>
+                </span>
+                <span v-if="gi < s.sequence.length - 1" class="arrow">→</span>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
     </el-dialog>
   </div>
 </template>
@@ -488,29 +553,17 @@ onMounted(load)
 .ops { display: flex; gap: 6px; flex-wrap: wrap; }
 
 .shift-cards { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
-.shift-card {
-  display: flex; align-items: center; gap: 12px;
-  background: #fafbfc; border: 1px solid #ebeef5; border-radius: 6px;
-  padding: 8px 12px;
-}
-.shift-label {
-  display: flex; align-items: center; gap: 6px;
-  font-weight: 500; width: 140px; flex: none;
-}
+.shift-card { display: flex; align-items: center; gap: 12px; background: #fafbfc; border: 1px solid #ebeef5; border-radius: 6px; padding: 8px 12px; }
+.shift-label { display: flex; align-items: center; gap: 6px; font-weight: 500; width: 180px; flex: none; }
 .color-dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
 .seq-flow { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .seq-node { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; }
-.seq-node .name-chip {
-  background: #ecf5ff; color: #409eff; padding: 2px 6px; border-radius: 4px; font-weight: 500;
-}
+.seq-node .name-chip { background: #ecf5ff; color: #409eff; padding: 2px 6px; border-radius: 4px; font-weight: 500; }
 .seq-node.filled .name-chip { background: #f0f9eb; color: #67c23a; }
 .arrow { color: #c0c4cc; margin: 0 4px; }
 
-/* 编辑对话框 */
 .shift-edit-list { display: flex; flex-direction: column; gap: 10px; max-height: 52vh; overflow-y: auto; }
-.shift-edit-card {
-  border: 1px solid #ebeef5; border-radius: 6px; padding: 12px;
-}
+.shift-edit-card { border: 1px solid #ebeef5; border-radius: 6px; padding: 12px; }
 .shift-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .groups-wrap { display: flex; flex-direction: column; gap: 6px; }
 .group-row { display: flex; align-items: center; gap: 8px; }
@@ -518,32 +571,32 @@ onMounted(load)
 .person-inputs { display: flex; gap: 6px; flex-wrap: wrap; }
 .add-group { align-self: flex-start; }
 
-/* Tabs */
 .dialog-tabs { margin-bottom: 0; }
 .dialog-tabs :deep(.el-tabs__content) { padding: 10px 2px; max-height: 68vh; overflow-y: auto; }
 
-/* 预览区 */
-.preview-head {
-  display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;
-  padding: 8px 12px; background: #fafbfc; border-radius: 4px; border: 1px solid #ebeef5;
-}
+.preview-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; padding: 8px 12px; background: #fafbfc; border-radius: 4px; border: 1px solid #ebeef5; }
 .preview-scroll { max-height: 56vh; overflow-y: auto; border: 1px solid #ebeef5; border-radius: 6px; }
 .preview-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .preview-table th, .preview-table td { border-bottom: 1px solid #ebeef5; padding: 6px 8px; text-align: center; }
-.preview-table thead th {
-  background: #fafbfc; font-weight: 500;
-  white-space: nowrap; font-size: 12px; color: #606266;
-}
+.preview-table thead th { background: #fafbfc; font-weight: 500; white-space: nowrap; font-size: 12px; color: #606266; }
 .date-col { width: 84px; }
 .date-cell { line-height: 1.4; }
 .date-str { font-weight: 500; color: #303133; font-size: 12px; }
 .week-str { font-size: 11px; color: #909399; }
 .week-str.weekend { color: #e6a23c; }
 .name-cell { text-align: center; }
-.name-chip-sm {
-  display: inline-block; margin: 1px 2px;
-  background: #ecf5ff; color: #409eff; padding: 1px 6px; border-radius: 4px;
-  font-size: 12px; font-weight: 500; line-height: 1.5;
-}
+.name-chip-sm { display: inline-block; margin: 1px 2px; background: #ecf5ff; color: #409eff; padding: 1px 6px; border-radius: 4px; font-size: 12px; font-weight: 500; line-height: 1.5; }
 .preview-empty { padding: 20px; text-align: center; color: #c0c4cc; font-size: 13px; }
+
+/* 时间线 */
+.timeline { display: flex; flex-direction: column; gap: 4px; }
+.tl-item { display: flex; gap: 12px; padding: 10px 0; border-bottom: 1px dashed #ebeef5; }
+.tl-dot { width: 12px; height: 12px; border-radius: 50%; background: #c0c4cc; flex: none; margin-top: 4px; }
+.tl-dot.current { background: #67c23a; }
+.tl-dot.draft { background: #e6a23c; }
+.tl-body { flex: 1; }
+.tl-head { display: flex; align-items: center; gap: 8px; margin-bottom: 2px; }
+.tl-ver { font-weight: 600; font-size: 14px; }
+.tl-ops { margin-top: 6px; display: flex; gap: 4px; flex-wrap: wrap; }
+.view-detail { font-size: 13px; }
 </style>

@@ -1,43 +1,73 @@
-from pydantic import BaseModel, ConfigDict, Field
+from datetime import datetime
+
+from pydantic import BaseModel, ConfigDict
 
 
-class PersonGroupIn(BaseModel):
-    """序列里的一个组，对应班次的 required_count 个值班人"""
-    persons: list[int] = Field(..., min_length=1, description="该组值班人的 person_id 列表，长度须等于班次 required_count")
+class ShiftGroupIn(BaseModel):
+    persons: list[int]
 
 
 class ShiftSequenceIn(BaseModel):
     shift_def_id: int
-    sequence: list[PersonGroupIn] = Field(..., min_length=1, description="班次序列：[组1, 组2, ...]，每个组是一组人")
+    sequence: list[ShiftGroupIn]
 
 
-class TemplateIn(BaseModel):
-    name: str = Field(..., min_length=1, max_length=80)
-    description: str | None = Field(default=None, max_length=200)
+class VersionCreateIn(BaseModel):
     effective_from: str
-    shifts: list[ShiftSequenceIn] = Field(..., min_length=1)
+    shifts: list[ShiftSequenceIn]
 
 
-class TemplatePatch(BaseModel):
-    name: str | None = Field(default=None, max_length=80)
-    description: str | None = Field(default=None, max_length=200)
-    effective_from: str | None = Field(default=None)
-    shifts: list[ShiftSequenceIn] | None = Field(default=None, description="如果传了，整体重写该模板的序列")
+class VersionUpdateIn(BaseModel):
+    effective_from: str | None = None
+    shifts: list[ShiftSequenceIn] | None = None
+
+
+class TemplateCreateIn(BaseModel):
+    """Wizard 初始化时建模板 + v1（直接发布）。"""
+    name: str
+    description: str | None = None
+    effective_from: str
+    shifts: list[ShiftSequenceIn]
+
+
+# ---- 输出 ----
+
+class ShiftGroupOut(BaseModel):
+    persons: list[int]
 
 
 class ShiftSequenceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
     shift_def_id: int
-    cycle_length: int
-    groups: list[list[int]]  # [[pid, pid], [pid, pid], ...]
+    sequence: list[ShiftGroupOut]
+
+
+class TemplateVersionSummary(BaseModel):
+    """版本摘要（不含 shifts 详情），用于列表/时间线。"""
+    id: int
+    template_id: int
+    version_number: int
+    parent_version_id: int | None
+    effective_from: str
+    cycle_days: int
+    is_draft: bool
+    is_current: bool
+    created_at: datetime | None = None
+
+
+class TemplateVersionOut(TemplateVersionSummary):
+    """版本详情（含 shifts 序列）。"""
+    shifts: list[ShiftSequenceOut]
 
 
 class TemplateOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+    """模板（机房唯一）+ 版本摘要列表。"""
     id: int
     room_id: int
     name: str
     description: str | None
-    cycle_days: int  # LCM 自动计算
-    effective_from: str
-    created_by: int | None
-    shifts: list[ShiftSequenceOut]
+    current_version_id: int | None
+    current_version: TemplateVersionSummary | None
+    has_draft: bool
+    draft_version: TemplateVersionSummary | None
+    versions: list[TemplateVersionSummary]

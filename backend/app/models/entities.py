@@ -55,28 +55,47 @@ class ShiftDefinition(Base, TimestampMixin):
 
 
 class CycleTemplate(Base, TimestampMixin):
+    """机房排班配方（每个机房唯一）。配方本身不含序列数据，序列存在 CycleTemplateVersion 上。"""
     __tablename__ = "cycle_templates"
+    __table_args__ = (UniqueConstraint("room_id", name="uq_template_room"),)
     id: Mapped[int] = mapped_column(primary_key=True)
     room_id: Mapped[int] = mapped_column(ForeignKey("rooms.id"))
     name: Mapped[str] = mapped_column(String(80))
     description: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    cycle_days: Mapped[int] = mapped_column(Integer)  # LCM 自动计算，只读展示
+    current_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("cycle_template_versions.id", name="fk_template_current_version"), nullable=True
+    )
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("persons.id"), nullable=True)
+
+
+class CycleTemplateVersion(Base, TimestampMixin):
+    """模板的一个版本快照（线性链 v1→v2→v3）。只有 current 版本用于生成排班。"""
+    __tablename__ = "cycle_template_versions"
+    __table_args__ = (
+        UniqueConstraint("template_id", "version_number", name="uq_version_template_number"),
+    )
+    id: Mapped[int] = mapped_column(primary_key=True)
+    template_id: Mapped[int] = mapped_column(ForeignKey("cycle_templates.id"))
+    version_number: Mapped[int] = mapped_column(Integer)
+    parent_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("cycle_template_versions.id", name="fk_version_parent"), nullable=True
+    )
     effective_from: Mapped[date] = mapped_column(Date)
-    # 模板 = 排班次的配方，effective_from 决定它在日期链里的位置（expand_roster 取 <= duty_date 且最大的那个）
-    # 不再有 is_active 概念——apply 只是把 DutyShift 覆盖了，模板状态不自动切换
+    cycle_days: Mapped[int] = mapped_column(Integer)  # LCM
+    is_draft: Mapped[bool] = mapped_column(Boolean, default=True)  # true=草稿未发布
     created_by: Mapped[int | None] = mapped_column(ForeignKey("persons.id"), nullable=True)
 
 
 class CycleTemplateSlot(Base):
-    """每个班次的序列配置：sequence_index=第几组, person_index=组内第几个人。
-    展开第 d 天（相对 effective_from 的偏移）时，取 sequence_index = offset % len(sequence)。"""
+    """某个版本下、每个班次的序列配置：sequence_index=第几组, person_index=组内第几个人。
+    展开第 d 天（相对 version.effective_from 的偏移）时，取 sequence_index = offset % len(sequence)。"""
     __tablename__ = "cycle_template_slots"
     __table_args__ = (
-        UniqueConstraint("template_id", "shift_def_id", "sequence_index", "person_index",
+        UniqueConstraint("version_id", "shift_def_id", "sequence_index", "person_index",
                          name="uq_tpl_shift_seq_person"),
     )
     id: Mapped[int] = mapped_column(primary_key=True)
-    template_id: Mapped[int] = mapped_column(ForeignKey("cycle_templates.id"))
+    version_id: Mapped[int] = mapped_column(ForeignKey("cycle_template_versions.id"))
     shift_def_id: Mapped[int] = mapped_column(ForeignKey("shift_definitions.id"))
     sequence_index: Mapped[int] = mapped_column(Integer)  # 第几个组（0-based）
     person_index: Mapped[int] = mapped_column(Integer, default=0)  # 组内第几个人（0-based）
@@ -99,6 +118,9 @@ class DutyShift(Base, TimestampMixin):
     required_count: Mapped[int] = mapped_column(Integer, default=1)
     color: Mapped[str] = mapped_column(String(20), default="#409eff")
     template_id: Mapped[int | None] = mapped_column(ForeignKey("cycle_templates.id"), nullable=True)
+    template_version_id: Mapped[int | None] = mapped_column(
+        ForeignKey("cycle_template_versions.id", name="fk_duty_shifts_template_version_id"), nullable=True
+    )
     original_person_id: Mapped[int] = mapped_column(ForeignKey("persons.id"))
     actual_person_id: Mapped[int] = mapped_column(ForeignKey("persons.id"))
     status: Mapped[DutyStatus] = mapped_column(SAEnum(DutyStatus), default=DutyStatus.scheduled)

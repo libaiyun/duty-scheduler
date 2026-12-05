@@ -1,7 +1,8 @@
 import http from './client'
 import type {
   AttendanceOut, CoverageOut, DashboardOut, DutyLogOut, LeaveOption, LeaveOut, MessageOut,
-  PersonOut, RosterItem, ShiftCandidates, ShiftOut, SubstituteOut, SwapOut, TemplateOut, TokenOut,
+  PersonOut, RosterItem, ShiftCandidates, ShiftOut, SubstituteOut, SwapOut,
+  TemplateIn, TemplateOut, TemplateVersionOut, TokenOut, VersionCreateIn,
 } from './types'
 
 export const api = {
@@ -107,14 +108,29 @@ export const api = {
   enableShift: (id: number) => http.post<ShiftOut>(`/shifts/${id}/enable`).then((r) => r.data),
   deleteShift: (id: number) => http.delete(`/shifts/${id}`).then((r) => r.data),
 
-  templates: (roomId?: number) => http.get<TemplateOut[]>('/templates', { params: { room_id: roomId } }).then((r) => r.data),
-  createTemplate: (payload: Record<string, unknown>) => http.post<TemplateOut>('/templates', payload).then((r) => r.data),
-  patchTemplate: (id: number, payload: Record<string, unknown>) => http.patch<TemplateOut>(`/templates/${id}`, payload).then((r) => r.data),
-  applyTemplate: (templateId: number, days: number = 90) =>
-    http.post<{ conflict_count: number; conflict_ids: number[]; actual_start: string; end_date: string; days: number }>(`/templates/${templateId}/apply?days=${days}`).then((r) => r.data),
-  applyTemplatePreview: (templateId: number, days: number = 90) =>
-    http.post<{ preset_effective_from: string; actual_start: string; end_date: string; skipped_past_days: number; conflict_count: number; coverage_count: number; conflict_days: number; days: number }>(`/templates/${templateId}/apply-preview?days=${days}`).then((r) => r.data),
-  deleteTemplate: (id: number) => http.delete(`/templates/${id}`).then((r) => r.data),
+  // 模板（机房唯一）+ 版本历史
+  template: (roomId?: number) =>
+    http.get<TemplateOut>('/templates', { params: { room_id: roomId } }).then((r) => r.data),
+  createTemplate: (payload: TemplateIn) =>
+    http.post<TemplateOut>('/templates', payload).then((r) => r.data),
+  getVersion: (templateId: number, versionId: number) =>
+    http.get<TemplateVersionOut>(`/templates/${templateId}/versions/${versionId}`).then((r) => r.data),
+  createVersion: (templateId: number, payload: VersionCreateIn) =>
+    http.post<TemplateVersionOut>(`/templates/${templateId}/versions`, payload).then((r) => r.data),
+  patchVersion: (templateId: number, versionId: number, payload: Partial<VersionCreateIn>) =>
+    http.patch<TemplateVersionOut>(`/templates/${templateId}/versions/${versionId}`, payload).then((r) => r.data),
+  deleteVersion: (templateId: number, versionId: number) =>
+    http.delete(`/templates/${templateId}/versions/${versionId}`).then((r) => r.data),
+  publishVersion: (templateId: number, versionId: number, days = 90) =>
+    http.post<{ conflict_count: number; conflict_ids: number[]; actual_start: string; end_date: string; days: number; version_number: number }>(
+      `/templates/${templateId}/versions/${versionId}/publish?days=${days}`,
+    ).then((r) => r.data),
+  previewVersion: (templateId: number, versionId: number, days = 90) =>
+    http.post<{ preset_effective_from: string; actual_start: string; end_date: string; skipped_past_days: number; conflict_count: number; coverage_count: number; conflict_days: number; days: number }>(
+      `/templates/${templateId}/versions/${versionId}/apply-preview?days=${days}`,
+    ).then((r) => r.data),
+  restoreVersion: (templateId: number, versionId: number) =>
+    http.post<TemplateVersionOut>(`/templates/${templateId}/versions/${versionId}/restore`).then((r) => r.data),
 
   auditLogs: (params: Record<string, unknown>) => http.get('/audit-logs', { params }).then((r) => r.data),
   holidays: () => http.get<{ id: number; holiday_date: string; name: string; type: string }[]>('/system/holidays').then((r) => r.data),

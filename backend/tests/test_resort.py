@@ -1,8 +1,11 @@
 from datetime import date, time
 from uuid import uuid4
 
+from sqlalchemy import update
+
 from app.models import (
-    CycleTemplate, CycleTemplateSlot, DutyShift, Person, Room, ShiftDefinition, Station,
+    CycleTemplate, CycleTemplateSlot, CycleTemplateVersion, DutyShift,
+    Person, Room, ShiftDefinition, Station,
 )
 from app.models.enums import DutyStatus
 from app.services.resort import resort_roster
@@ -15,31 +18,35 @@ async def _setup(session):
     session.add_all([p1, p2]); await session.flush()
     sh = ShiftDefinition(room_id=r.id, name="早班", start_time=time(0, 0), end_time=time(8, 0), required_count=1)
     session.add(sh); await session.flush()
-    tpl = CycleTemplate(room_id=r.id, version=1, cycle_days=1, effective_from=date(2026, 12, 1))
-    session.add(tpl); await session.flush()
-    session.add(CycleTemplateSlot(template_id=tpl.id, day_index=1, shift_def_id=sh.id, person_id=p1.id, slot_index=0))
+    tpl = CycleTemplate(room_id=r.id, name="t"); session.add(tpl); await session.flush()
+    v1 = CycleTemplateVersion(template_id=tpl.id, version_number=1, parent_version_id=None,
+                              effective_from=date(2026, 12, 1), cycle_days=1, is_draft=False)
+    session.add(v1); await session.flush()
+    tpl.current_version_id = v1.id
+    session.add(CycleTemplateSlot(version_id=v1.id, shift_def_id=sh.id,
+                                  sequence_index=0, person_index=0, person_id=p1.id))
     await session.flush()
-    return r, sh, p1, p2
+    return r, sh, v1, p1, p2
 
 
 async def test_resort_updates_person_when_no_refs(session):
-    r, sh, p1, p2 = await _setup(session)
+    r, sh, v1, p1, p2 = await _setup(session)
     ds = DutyShift(room_id=r.id, duty_date=date(2026, 12, 1), shift_def_id=sh.id, slot_index=0,
                    shift_name="早班", start_time=time(0, 0), end_time=time(8, 0), required_count=1,
                    original_person_id=p1.id, actual_person_id=p1.id)
     session.add(ds); await session.flush()
-    # 改模板为 p2
-    from sqlalchemy import update
-    await session.execute(update(CycleTemplateSlot).where(CycleTemplateSlot.shift_def_id == sh.id).values(person_id=p2.id))
+    # 改版本配方为 p2
+    await session.execute(update(CycleTemplateSlot).where(CycleTemplateSlot.version_id == v1.id).values(person_id=p2.id))
     await session.flush()
     conflicts = await resort_roster(session, r.id, date(2026, 12, 1), days=1)
     await session.refresh(ds)
     assert conflicts == []
     assert ds.original_person_id == p2.id
+    assert ds.template_version_id == v1.id
 
 
 async def test_resort_marks_conflict_when_leave_pending(session):
-    r, sh, p1, p2 = await _setup(session)
+    r, sh, v1, p1, p2 = await _setup(session)
     ds = DutyShift(room_id=r.id, duty_date=date(2026, 12, 1), shift_def_id=sh.id, slot_index=0,
                    shift_name="早班", start_time=time(0, 0), end_time=time(8, 0), required_count=1,
                    original_person_id=p1.id, actual_person_id=p1.id, status=DutyStatus.leave_pending)
