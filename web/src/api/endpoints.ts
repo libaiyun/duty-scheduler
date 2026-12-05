@@ -110,10 +110,10 @@ export const api = {
   templates: (roomId?: number) => http.get<TemplateOut[]>('/templates', { params: { room_id: roomId } }).then((r) => r.data),
   createTemplate: (payload: Record<string, unknown>) => http.post<TemplateOut>('/templates', payload).then((r) => r.data),
   patchTemplate: (id: number, payload: Record<string, unknown>) => http.patch<TemplateOut>(`/templates/${id}`, payload).then((r) => r.data),
-  applyTemplate: (templateId: number) =>
-    http.post<{ conflict_count: number; conflict_ids: number[]; actual_start: string }>(`/templates/${templateId}/apply`).then((r) => r.data),
-  applyTemplatePreview: (templateId: number) =>
-    http.post<{ preset_effective_from: string; actual_start: string; end_date: string; skipped_past_days: number; conflict_count: number; coverage_count: number; conflict_days: number }>(`/templates/${templateId}/apply-preview`).then((r) => r.data),
+  applyTemplate: (templateId: number, days: number = 90) =>
+    http.post<{ conflict_count: number; conflict_ids: number[]; actual_start: string; end_date: string; days: number }>(`/templates/${templateId}/apply?days=${days}`).then((r) => r.data),
+  applyTemplatePreview: (templateId: number, days: number = 90) =>
+    http.post<{ preset_effective_from: string; actual_start: string; end_date: string; skipped_past_days: number; conflict_count: number; coverage_count: number; conflict_days: number; days: number }>(`/templates/${templateId}/apply-preview?days=${days}`).then((r) => r.data),
   deleteTemplate: (id: number) => http.delete(`/templates/${id}`).then((r) => r.data),
 
   auditLogs: (params: Record<string, unknown>) => http.get('/audit-logs', { params }).then((r) => r.data),

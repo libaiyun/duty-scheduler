@@ -6,7 +6,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import require_roles
-from app.core.errors import conflict, not_found
+from app.core.errors import bad_request, conflict, not_found
 from app.core.scope import ensure_room_access, resolve_room
 from app.db.session import get_session
 from app.models import CycleTemplate, CycleTemplateSlot, DutyShift, Person
@@ -127,24 +127,28 @@ from app.services.resort import resort_roster  # noqa: E402
 
 
 @router.post("/{template_id}/apply")
-async def apply_template(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
-    """用这个模板重排 DutyShift（覆盖 actual_start 起 90 天）。模板只作为配方，不自动切换 is_active。"""
+async def apply_template(template_id: int, days: int = 90, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
+    """用这个模板重排 DutyShift（覆盖 actual_start 起 days 天）。模板只作为配方。"""
+    if days not in (30, 90, 180, 365):
+        raise bad_request("days 必须是 30/90/180/365 之一")
     t = await db.get(CycleTemplate, template_id)
     if not t:
         raise not_found("模板不存在")
     ensure_room_access(actor, t.room_id)
 
     actual_start = _clamp_start(t.effective_from)
-    conflicts = await resort_roster(db, t.room_id, actual_start, days=90, force_template_id=t.id)
-    # 注意：不再改模板状态——模板是配方，apply 只管覆盖 DutyShift
+    conflicts = await resort_roster(db, t.room_id, actual_start, days=days, force_template_id=t.id)
     await db.commit()
+    end = actual_start + timedelta(days=days - 1)
     return {"conflict_count": len(conflicts), "conflict_ids": [c.id for c in conflicts],
-            "actual_start": actual_start.isoformat()}
+            "actual_start": actual_start.isoformat(), "end_date": str(end), "days": days}
 
 
 @router.post("/{template_id}/apply-preview")
-async def apply_preview(template_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
+async def apply_preview(template_id: int, days: int = 90, db: AsyncSession = Depends(get_session), actor: Person = Depends(director)):
     """只读预览：返回影响面数字和实际展开日期。"""
+    if days not in (30, 90, 180, 365):
+        raise bad_request("days 必须是 30/90/180/365 之一")
     t = await db.get(CycleTemplate, template_id)
     if not t:
         raise not_found("模板不存在")
@@ -152,7 +156,7 @@ async def apply_preview(template_id: int, db: AsyncSession = Depends(get_session
 
     preset_start = t.effective_from
     actual_start = _clamp_start(preset_start)
-    end = actual_start + timedelta(days=89)
+    end = actual_start + timedelta(days=days - 1)
 
     total_shifts = await db.execute(
         select(func.count()).select_from(DutyShift).where(
@@ -171,6 +175,7 @@ async def apply_preview(template_id: int, db: AsyncSession = Depends(get_session
         "conflict_count": 0,
         "conflict_days": 0,
         "coverage_count": coverage_count,
+        "days": days,
     }
 
 

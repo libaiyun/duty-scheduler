@@ -24,6 +24,14 @@ const descInput = ref('')
 const effectiveFrom = ref(dayjs().format('YYYY-MM-DD'))
 const rows = ref<ShiftRow[]>([])
 
+// 重排确认 dialog
+const applyDialog = ref(false)
+const applyTarget = ref<TemplateOut | null>(null)
+const applyDays = ref(90)
+const applyPreview = ref<{ actual_start: string; end_date: string; skipped_past_days: number; coverage_count: number; conflict_count: number; conflict_days: number; preset_effective_from: string } | null>(null)
+const applyLoading = ref(false)
+const DAYS_OPTIONS = [30, 90, 180, 365]
+
 const shiftMap = computed<Record<number, ShiftOut>>(() =>
   Object.fromEntries(shifts.value.map((s) => [s.id, s])),
 )
@@ -222,51 +230,34 @@ async function submit(): Promise<void> {
 }
 
 async function apply(t: TemplateOut): Promise<void> {
-  try {
-    const preview = await api.applyTemplatePreview(t.id)
-    const skippedNote = preview.skipped_past_days > 0
-      ? `<span style="color:#909399;font-size:12px;margin-left:8px">（模板生效日 ${preview.preset_effective_from}，跳过已过 ${preview.skipped_past_days} 天）</span>`
-      : ''
-    const summary = `
-<table style="margin:8px 0;font-size:13px;line-height:1.9">
-  <tr><td style="color:#909399;padding-right:12px">模板生效</td><td><b>${preview.preset_effective_from}</b>${skippedNote}</td></tr>
-  <tr><td style="color:#909399;padding-right:12px">实际展开</td><td>${preview.actual_start} → <b>${preview.end_date}</b>（90 天）</td></tr>
-  <tr><td style="color:#909399;padding-right:12px">排班条目</td><td>约 <b>${preview.coverage_count}</b> 条</td></tr>
-  <tr><td style="color:#909399;padding-right:12px">冲突提示</td><td>
-    ${preview.conflict_count > 0
-      ? `<span style="color:#e6a23c">⚠️ ${preview.conflict_count} 个班次（跨 ${preview.conflict_days} 天）有请假/换班/代班冲突，将保留原排班不覆盖</span>`
-      : `<span style="color:#67c23a">✅ 无冲突</span>`}
-  </td></tr>
-</table>
-<p style="color:#909399;font-size:12px;margin:0">确认后将覆盖未来 90 天排班。模板本身不会改变。</p>`
+  applyTarget.value = t
+  applyDays.value = 90
+  applyDialog.value = true
+  await refreshApplyPreview()
+}
 
-    await ElMessageBox.confirm(
-      `<div style="font-size:14px;font-weight:600;margin-bottom:4px">即将应用模板 <b>「${t.name}」</b> 并覆盖未来排班</div>${summary}`,
-      '重排确认',
-      {
-        dangerouslyUseHTMLString: true,
-        confirmButtonText: '确认重排',
-        cancelButtonText: '取消',
-        type: preview.conflict_count > 0 ? 'warning' : 'info',
-      },
-    )
-  } catch {
-    return
-  }
+async function refreshApplyPreview(): Promise<void> {
+  if (!applyTarget.value) return
+  applyPreview.value = await api.applyTemplatePreview(applyTarget.value.id, applyDays.value)
+}
 
+async function confirmApply(): Promise<void> {
+  if (!applyTarget.value) return
+  applyLoading.value = true
   try {
-    const res = await api.applyTemplate(t.id)
-    const note = res.actual_start !== t.effective_from
+    const res = await api.applyTemplate(applyTarget.value.id, applyDays.value)
+    const note = res.actual_start !== applyTarget.value.effective_from
       ? `（实际从 ${res.actual_start} 开始，跳过已过日期）`
       : ''
     if (res.conflict_count > 0) {
       ElMessage.warning(`重排完成：${res.conflict_count} 个班次冲突被跳过${note}`)
     } else {
-      ElMessage.success(`已应用「${t.name}」重排未来 90 天排班${note}`)
+      ElMessage.success(`已应用「${applyTarget.value.name}」重排 ${applyDays.value} 天排班${note}`)
     }
+    applyDialog.value = false
     await load()
-  } catch {
-    // axios 拦截器已处理
+  } finally {
+    applyLoading.value = false
   }
 }
 
@@ -448,6 +439,39 @@ onMounted(load)
         <el-button @click="dialog = false">取消</el-button>
         <el-button v-if="activeTab === 'config'" type="success" plain @click="activeTab = 'preview'">预览展开 →</el-button>
         <el-button type="primary" @click="submit">创建</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 重排确认对话框 -->
+    <el-dialog v-model="applyDialog" title="重排确认" width="520px" @open="refreshApplyPreview">
+      <div v-if="applyPreview" style="font-size:14px">
+        <div style="font-weight:600;margin-bottom:8px">
+          即将应用模板 <b>「{{ applyTarget?.name }}」</b> 并覆盖未来排班
+        </div>
+
+        <el-form label-width="90px" inline style="margin:12px 0">
+          <el-form-item label="排未来">
+            <el-radio-group v-model="applyDays" @change="refreshApplyPreview">
+              <el-radio v-for="d in DAYS_OPTIONS" :key="d" :value="d">{{ d }} 天</el-radio>
+            </el-radio-group>
+          </el-form-item>
+        </el-form>
+
+        <table style="margin:8px 0;font-size:13px;line-height:1.9;width:100%">
+          <tr><td style="color:#909399;padding-right:12px;white-space:nowrap">模板生效</td><td><b>{{ applyPreview.preset_effective_from }}</b><span v-if="applyPreview.skipped_past_days > 0" style="color:#909399;font-size:12px;margin-left:8px">（跳过已过 {{ applyPreview.skipped_past_days }} 天）</span></td></tr>
+          <tr><td style="color:#909399;padding-right:12px;white-space:nowrap">实际展开</td><td>{{ applyPreview.actual_start }} → <b>{{ applyPreview.end_date }}</b>（{{ applyDays }} 天）</td></tr>
+          <tr><td style="color:#909399;padding-right:12px;white-space:nowrap">排班条目</td><td>约 <b>{{ applyPreview.coverage_count }}</b> 条</td></tr>
+          <tr><td style="color:#909399;padding-right:12px;white-space:nowrap">冲突提示</td><td>
+            <span v-if="applyPreview.conflict_count > 0" style="color:#e6a23c">⚠️ {{ applyPreview.conflict_count }} 个班次（跨 {{ applyPreview.conflict_days }} 天）有请假/换班/代班冲突，将保留原排班不覆盖</span>
+            <span v-else style="color:#67c23a">✅ 无冲突</span>
+          </td></tr>
+        </table>
+        <p style="color:#909399;font-size:12px;margin:0">确认后将覆盖未来 {{ applyDays }} 天排班。模板本身不会改变。</p>
+      </div>
+      <div v-else style="text-align:center;color:#909399;padding:24px 0">加载预览中...</div>
+      <template #footer>
+        <el-button @click="applyDialog = false">取消</el-button>
+        <el-button type="primary" :loading="applyLoading" @click="confirmApply">确认重排</el-button>
       </template>
     </el-dialog>
   </div>
