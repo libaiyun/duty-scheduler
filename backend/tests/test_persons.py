@@ -3,6 +3,7 @@ import uuid
 from app.core.security import create_access_token
 from app.models import Person, Room, Station
 from app.models.enums import Role
+from app.services.person_username import generate_unique_username
 
 
 def _auth(pid, role, room_id=None):
@@ -53,3 +54,56 @@ async def test_director_cannot_create_admin(client, session):
         headers=_auth(d.id, Role.director, r.id),
     )
     assert resp.status_code == 403
+
+
+async def test_generate_username_from_pinyin(client, session):
+    assert (await generate_unique_username(session, "张三")) == "zhangsan"
+
+
+async def test_generate_username_dedup(client, session):
+    session.add(Person(name="张三", role=Role.operator, username="zhangsan"))
+    await session.commit()
+    assert (await generate_unique_username(session, "张三")) == "zhangsan2"
+
+
+async def test_create_person_defaults(client, session):
+    r = await _room(session)
+    d = Person(room_id=r.id, name="张伟", role=Role.director)
+    session.add(d)
+    await session.commit()
+    resp = await client.post(
+        "/api/v1/persons",
+        json={"name": "张三", "role": "operator"},
+        headers=_auth(d.id, Role.director, r.id),
+    )
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    assert body["username"] == "zhangsan"
+    assert body["room_id"] == r.id
+    assert body["employee_no"].startswith("EMP")
+
+
+async def test_create_person_default_password_works(client, session):
+    r = await _room(session)
+    d = Person(room_id=r.id, name="张伟", role=Role.director)
+    session.add(d)
+    await session.commit()
+    await client.post(
+        "/api/v1/persons",
+        json={"name": "李四", "role": "operator"},
+        headers=_auth(d.id, Role.director, r.id),
+    )
+    login = await client.post("/api/v1/auth/login", json={"username": "lisi", "password": "123456"})
+    assert login.status_code == 200
+
+
+async def test_director_list_rooms_only_own(client, session):
+    r = await _room(session, "A机房")
+    await _room(session, "B机房")
+    d = Person(room_id=r.id, name="张伟", role=Role.director)
+    session.add(d)
+    await session.commit()
+    resp = await client.get("/api/v1/rooms", headers=_auth(d.id, Role.director, r.id))
+    assert resp.status_code == 200
+    rows = resp.json()
+    assert len(rows) == 1 and rows[0]["id"] == r.id

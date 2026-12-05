@@ -11,6 +11,7 @@ from app.schemas.org import RoomIn, RoomOut, StationIn, StationOut
 
 router = APIRouter(tags=["org"])
 admin_only = require_roles(Role.admin)
+room_viewer = require_roles(Role.director, Role.admin)
 
 
 @router.get("/stations", response_model=list[StationOut])
@@ -32,9 +33,11 @@ async def create_station(body: StationIn, db: AsyncSession = Depends(get_session
 
 
 @router.get("/rooms", response_model=list[RoomOut])
-async def list_rooms(db: AsyncSession = Depends(get_session), _: Person = Depends(admin_only)):
-    rows = (await db.execute(select(Room).order_by(Room.id))).scalars().all()
-    return rows
+async def list_rooms(db: AsyncSession = Depends(get_session), actor: Person = Depends(room_viewer)):
+    stmt = select(Room).order_by(Room.id)
+    if actor.role == Role.director:
+        stmt = stmt.where(Room.id == actor.room_id)
+    return (await db.execute(stmt)).scalars().all()
 
 
 @router.post("/rooms", response_model=RoomOut, status_code=201)

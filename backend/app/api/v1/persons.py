@@ -10,6 +10,7 @@ from app.db.session import get_session
 from app.models import Person
 from app.models.enums import PersonStatus, Role
 from app.schemas.person import PersonCreateIn, PersonOut, PersonUpdateIn
+from app.services.person_username import generate_unique_username
 
 router = APIRouter(prefix="/persons", tags=["persons"])
 manager = require_roles(Role.director, Role.admin)
@@ -38,13 +39,23 @@ async def create_person(body: PersonCreateIn, db: AsyncSession = Depends(get_ses
         raise forbidden("不能创建系统管理员账号")
     if body.room_id is None and body.role != Role.admin:
         raise AppError("room_required", "非管理员必须指定机房", 400)
-    if (await db.execute(select(Person).where(Person.username == body.username))).scalar_one_or_none():
-        raise AppError("duplicate_username", "登录名已存在", 409)
+
+    username = (body.username or "").strip()
+    if username:
+        if (await db.execute(select(Person).where(Person.username == username))).scalar_one_or_none():
+            raise AppError("duplicate_username", "登录名已存在", 409)
+    else:
+        username = await generate_unique_username(db, body.name)
+
     p = Person(
         room_id=body.room_id, name=body.name, employee_no=body.employee_no, role=body.role,
-        phone=body.phone, username=body.username, password_hash=hash_password(body.password),
+        phone=body.phone, username=username,
+        password_hash=hash_password(body.password or "123456"),
     )
     db.add(p)
+    await db.flush()
+    if not p.employee_no:
+        p.employee_no = f"EMP{p.id:04d}"
     await db.commit()
     await db.refresh(p)
     return p

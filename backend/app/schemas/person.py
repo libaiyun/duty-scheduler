@@ -9,8 +9,8 @@ class PersonCreateIn(BaseModel):
     employee_no: str | None = None
     role: Role = Role.operator
     phone: str | None = None
-    username: str
-    password: str = Field(min_length=6)
+    username: str | None = None
+    password: str | None = Field(default=None, min_length=6)
 
 
 class PersonUpdateIn(BaseModel):
