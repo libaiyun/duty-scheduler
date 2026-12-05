@@ -441,7 +441,11 @@ onMounted(load)
         <template v-else>
           <el-tag v-if="currentVersion" size="small" type="success">已发布 v{{ currentVersion.version_number }}</el-tag>
           <el-tag v-else size="small" type="info">未发布</el-tag>
-          <el-tag v-if="draftVersion" size="small" type="warning">有草稿</el-tag>
+          <span v-if="!editMode && draftVersion" class="draft-inline">
+            <el-tag size="small" type="warning">有草稿 v{{ draftVersion.version_number }}</el-tag>
+            <span class="dim">{{ fmtDateTime(draftVersion.created_at).slice(-5) }}</span>
+            <el-button link type="primary" size="small" @click="openEditor">继续编辑</el-button>
+          </span>
         </template>
         <el-tag v-if="editMode" size="small" type="primary" effect="plain">编辑中</el-tag>
       </div>
@@ -453,20 +457,6 @@ onMounted(load)
         <el-button v-if="editMode" @click="cancelEdit">取消</el-button>
       </div>
     </div>
-
-    <el-alert
-      v-if="!editMode && draftVersion"
-      type="warning"
-      :closable="false"
-      show-icon
-      class="draft-bar"
-    >
-      <template #title>
-        有未发布的草稿 v{{ draftVersion.version_number }}
-        <span class="dim">（保存于 {{ fmtDateTime(draftVersion.created_at) }}）</span>
-        <el-button link type="primary" size="small" @click="openEditor">继续编辑</el-button>
-      </template>
-    </el-alert>
 
     <el-empty v-if="!template && !editMode" description="本机房尚未配置排班模板">
       <el-button type="primary" @click="openEditor">编辑模板</el-button>
@@ -489,10 +479,6 @@ onMounted(load)
           </div>
         </template>
         <template v-else-if="currentDetail">
-          <div class="info-item">
-            <span class="lbl">当前版本</span>
-            <b>v{{ currentDetail.version_number }}</b>
-          </div>
           <div class="info-item">
             <span class="lbl">生效日期</span>
             <b>{{ currentDetail.effective_from }}</b>
@@ -766,7 +752,7 @@ onMounted(load)
 .ops { display: flex; gap: 6px; flex-wrap: wrap; }
 .dim { color: #909399; font-size: 12px; }
 .dim-sm { color: #909399; font-size: 11px; font-weight: normal; }
-.draft-bar { margin-bottom: 12px; }
+.draft-inline { display: inline-flex; align-items: center; gap: 6px; }
 
 .config-card { margin-bottom: 12px; }
 .info-bar {
