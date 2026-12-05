@@ -99,6 +99,7 @@ export const api = {
     http.patch<PersonOut>(`/persons/${id}`, payload).then((r) => r.data),
   disablePerson: (id: number) => http.post<PersonOut>(`/persons/${id}/disable`).then((r) => r.data),
   enablePerson: (id: number) => http.post<PersonOut>(`/persons/${id}/enable`).then((r) => r.data),
+  deletePerson: (id: number) => http.delete(`/persons/${id}`).then((r) => r.data),
 
   shifts: (roomId?: number) => http.get<ShiftOut[]>('/shifts', { params: { room_id: roomId } }).then((r) => r.data),
   createShift: (payload: Record<string, unknown>) => http.post<ShiftOut>('/shifts', payload).then((r) => r.data),

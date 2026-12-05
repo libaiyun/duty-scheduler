@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onMounted, ref } from 'vue'
 
 import { api } from '@/api/endpoints'
@@ -53,8 +53,13 @@ async function loadRooms(): Promise<void> {
 }
 
 async function load(): Promise<void> {
-  await loadRooms()
-  persons.value = await api.persons(isAdmin.value ? currentRoomId.value ?? undefined : undefined)
+  if (isAdmin.value) {
+    await loadRooms()
+    persons.value = await api.persons(currentRoomId.value ?? undefined)
+  } else {
+    // 非管理员只管理本机房，不需要机房选择
+    persons.value = await api.persons()
+  }
 }
 
 function openCreate(): void {
@@ -112,6 +117,21 @@ async function toggle(p: PersonOut): Promise<void> {
   await load()
 }
 
+async function remove(p: PersonOut): Promise<void> {
+  try {
+    await ElMessageBox.confirm(`确定删除人员「${p.name}」？删除后不可恢复。`, '删除确认', { type: 'warning' })
+  } catch {
+    return
+  }
+  try {
+    await api.deletePerson(p.id)
+    ElMessage.success('已删除')
+    await load()
+  } catch {
+    // 全局拦截器已提示（如存在业务记录不可删除）
+  }
+}
+
 onMounted(load)
 </script>
 
@@ -120,12 +140,13 @@ onMounted(load)
     <div class="page-title">
       <h3>人员管理</h3>
       <div class="room-picker">
-        <span class="dim">当前机房：</span>
-        <el-select v-if="isAdmin" v-model="currentRoomId" size="small" style="width: 160px" @change="load">
-          <el-option v-for="r in rooms" :key="r.id" :value="r.id" :label="r.name" />
-        </el-select>
-        <span v-else>{{ rooms[0]?.name ?? '本机房' }}</span>
-        <el-button type="primary" :disabled="!currentRoomId" @click="openCreate">新增人员</el-button>
+        <template v-if="isAdmin">
+          <span class="dim">当前机房：</span>
+          <el-select v-model="currentRoomId" size="small" style="width: 160px" @change="load">
+            <el-option v-for="r in rooms" :key="r.id" :value="r.id" :label="r.name" />
+          </el-select>
+        </template>
+        <el-button type="primary" :disabled="isAdmin && !currentRoomId" @click="openCreate">新增人员</el-button>
       </div>
     </div>
 
@@ -143,13 +164,16 @@ onMounted(load)
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="150" fixed="right">
+      <el-table-column label="操作" width="220" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" size="small" @click="openEdit(row)">编辑</el-button>
-          <el-button v-if="row.role !== 'admin'" link :type="row.status === 'active' ? 'danger' : 'success'" size="small" @click="toggle(row)">
-            {{ row.status === 'active' ? '停用' : '启用' }}
-          </el-button>
-          <span v-else class="dim">不可停用</span>
+          <template v-if="row.role !== 'admin' && row.id !== auth.user?.id">
+            <el-button link :type="row.status === 'active' ? 'danger' : 'success'" size="small" @click="toggle(row)">
+              {{ row.status === 'active' ? '停用' : '启用' }}
+            </el-button>
+            <el-button link type="danger" size="small" @click="remove(row)">删除</el-button>
+          </template>
+          <span v-else-if="row.role === 'admin'" class="dim">不可停用</span>
         </template>
       </el-table-column>
     </el-table>

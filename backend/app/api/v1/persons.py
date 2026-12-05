@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_person, require_roles
@@ -159,3 +160,22 @@ async def enable_person(person_id: int, db: AsyncSession = Depends(get_session),
     await db.commit()
     await db.refresh(p)
     return p
+
+
+@router.delete("/{person_id}", status_code=204)
+async def delete_person(person_id: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(manager)):
+    p = await db.get(Person, person_id)
+    if not p:
+        raise not_found("人员不存在")
+    if actor.role == Role.director:
+        ensure_room_access(actor, p.room_id)
+    if actor.id == p.id:
+        raise forbidden("不能删除自己")
+    if p.role == Role.admin:
+        raise forbidden("系统管理员账号不能被删除")
+    await db.delete(p)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise AppError("person_in_use", "该人员存在排班或业务记录，无法删除，请改用停用", 409)
