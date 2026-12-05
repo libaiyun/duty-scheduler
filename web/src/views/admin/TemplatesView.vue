@@ -195,10 +195,11 @@ async function submitCreate(): Promise<void> {
 async function openEditor(): Promise<void> {
   if (!template.value) return
   let draftId = template.value.draft_version?.id ?? null
-  if (!draftId && template.value.current_version_id && currentDetail.value) {
+  const base = currentDetail.value
+  if (!draftId && template.value.current_version_id && base) {
     const created = await api.createVersion(template.value.id, {
-      effective_from: dayjs().format('YYYY-MM-DD'),
-      shifts: currentDetail.value.shifts.map((s) => ({
+      effective_from: base.effective_from,
+      shifts: base.shifts.map((s) => ({
         shift_def_id: s.shift_def_id,
         sequence: s.sequence.map((g) => ({ persons: [...g.persons] })),
       })),
