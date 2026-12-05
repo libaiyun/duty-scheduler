@@ -101,16 +101,16 @@ async def _get_version(db: AsyncSession, version_id: int, actor: Person) -> Cycl
 
 # ---- 模板 ----
 
-@router.get("", response_model=TemplateOut)
+@router.get("", response_model=TemplateOut | None)
 async def get_template(room_id: int | None = None, db: AsyncSession = Depends(get_session),
                        actor: Person = Depends(director)):
-    """获取当前机房的模板（含版本摘要列表）。一个机房唯一模板。"""
+    """获取当前机房的模板（含版本摘要列表）。一个机房唯一模板；尚未配置时返回 null。"""
     rid = resolve_room(actor, room_id)
     t = (await db.execute(
         select(CycleTemplate).where(CycleTemplate.room_id == rid)
     )).scalars().first()
     if not t:
-        raise not_found("机房尚未配置排班模板，请通过初始化向导创建")
+        return None
     ensure_room_access(actor, t.room_id)
     return await _to_out(db, t)
 

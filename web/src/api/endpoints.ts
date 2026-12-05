@@ -110,7 +110,7 @@ export const api = {
 
   // 模板（机房唯一）+ 版本历史
   template: (roomId?: number) =>
-    http.get<TemplateOut>('/templates', { params: { room_id: roomId } }).then((r) => r.data),
+    http.get<TemplateOut | null>('/templates', { params: { room_id: roomId } }).then((r) => r.data),
   createTemplate: (payload: TemplateIn) =>
     http.post<TemplateOut>('/templates', payload).then((r) => r.data),
   getVersion: (templateId: number, versionId: number) =>

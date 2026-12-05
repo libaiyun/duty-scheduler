@@ -108,20 +108,18 @@ async function load(): Promise<void> {
   const [sh, ps] = await Promise.all([api.shifts(), api.persons()])
   shifts.value = sh.filter((s) => s.status === 'active').sort((a, b) => (a.start_time < b.start_time ? -1 : 1))
   persons.value = ps.filter((p) => p.status === 'active' && p.role !== 'admin')
-  try {
-    const tpl = await api.template()
-    template.value = tpl
-    noTemplate.value = false
-    if (tpl.current_version_id) {
-      currentDetail.value = await api.getVersion(tpl.id, tpl.current_version_id)
-    } else {
-      currentDetail.value = null
-    }
-  } catch {
+  const tpl = await api.template()
+  if (!tpl) {
     template.value = null
     noTemplate.value = true
     currentDetail.value = null
+    return
   }
+  template.value = tpl
+  noTemplate.value = false
+  currentDetail.value = tpl.current_version_id
+    ? await api.getVersion(tpl.id, tpl.current_version_id)
+    : null
 }
 
 function rowsPayload() {
