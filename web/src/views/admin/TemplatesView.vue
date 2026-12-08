@@ -57,8 +57,13 @@ const viewOpen = ref(false)
 const shiftMap = computed<Record<number, ShiftOut>>(() =>
   Object.fromEntries(shifts.value.map((s) => [s.id, s])),
 )
+/** 新建模板时可选班次；已停用班次只用于历史模板展示与校验 */
+const activeShifts = computed<ShiftOut[]>(() => shifts.value.filter((s) => s.status === 'active'))
 const personMap = computed<Record<number, string>>(() =>
   Object.fromEntries(persons.value.map((p) => [p.id, p.name])),
+)
+const personObjMap = computed<Record<number, PersonOut>>(() =>
+  Object.fromEntries(persons.value.map((p) => [p.id, p])),
 )
 const roomName = computed(() => {
   const id = auth.user?.roomId ?? template.value?.room_id ?? null
@@ -151,7 +156,7 @@ function versionToRows(v: TemplateVersionOut): ShiftRow[] {
 }
 
 function emptyRows(): ShiftRow[] {
-  return shifts.value.map((s) => ({
+  return activeShifts.value.map((s) => ({
     shift_def_id: s.id,
     groups: [[]],
     startIndex: 0,
@@ -163,8 +168,12 @@ function personName(pid: number): string {
   return personMap.value[pid] ?? `#${pid}`
 }
 
-function groupNames(group: Group): string[] {
-  return group.map((pid) => personName(pid))
+/** 只读组卡用：已停用人员追加标记，预览仍显示纯姓名 */
+function groupNamesMarked(group: Group): string[] {
+  return group.map((pid) => {
+    const p = personObjMap.value[pid]
+    return p && p.status !== 'active' ? `${p.name}（停用）` : personName(pid)
+  })
 }
 
 /** 班组颜色：按组内人员组合（排序后的 id 集合）分配，同组合同色，与顺序无关 */
@@ -204,11 +213,15 @@ function comboCellStyle(map: Record<string, string>, ids: number[]) {
 function allFilled(): string | null {
   for (const r of rows.value) {
     const sh = shiftMap.value[r.shift_def_id]
-    const need = sh?.required_count ?? 0
+    if (!sh) return '存在已删除的班次，请重新配置模板'
+    if (sh.status !== 'active') {
+      return `班次「${sh.name}」已停用，请先在「班次配置」中启用后再保存`
+    }
+    const need = sh.required_count
     for (const g of r.groups) {
       const valid = g.filter((p) => p > 0)
       if (valid.length !== need) {
-        return `班次「${sh?.name ?? ''}」有班组未选满 ${need} 人`
+        return `班次「${sh.name}」有班组未选满 ${need} 人`
       }
     }
   }
@@ -217,8 +230,8 @@ function allFilled(): string | null {
 
 async function load(): Promise<void> {
   const [sh, ps, rms] = await Promise.all([api.shifts(), api.persons(), api.rooms()])
-  shifts.value = sh.filter((s) => s.status === 'active').sort((a, b) => (a.start_time < b.start_time ? -1 : 1))
-  persons.value = ps.filter((p) => p.status === 'active' && p.role !== 'admin')
+  shifts.value = [...sh].sort((a, b) => (a.start_time < b.start_time ? -1 : 1))
+  persons.value = ps.filter((p) => p.role !== 'admin')
   rooms.value = rms
   const tpl = await api.template()
   template.value = tpl
@@ -440,6 +453,13 @@ async function deleteDraftVersion(v: TemplateVersionSummary): Promise<void> {
 
 async function restoreAsDraft(v: TemplateVersionSummary): Promise<void> {
   if (!template.value) return
+  try {
+    await ElMessageBox.confirm(
+      `基于 v${v.version_number} 创建新草稿？当前已发布版本不受影响。`,
+      '恢复为草稿',
+      { type: 'warning' },
+    )
+  } catch { return }
   const created = await api.restoreVersion(template.value.id, v.id)
   ElMessage.success(`已基于 v${v.version_number} 创建草稿 v${created.version_number}`)
   historyOpen.value = false
@@ -530,7 +550,10 @@ onMounted(load)
           <div class="shift-label">
             <span class="color-dot" :style="{ background: shiftMap[r.shift_def_id]?.color ?? '#409eff' }" />
             <div class="shift-meta">
-              <div class="shift-name">{{ shiftMap[r.shift_def_id]?.name ?? `班次${r.shift_def_id}` }}</div>
+              <div class="shift-name">
+                {{ shiftMap[r.shift_def_id]?.name ?? `班次${r.shift_def_id}` }}
+                <el-tag v-if="shiftMap[r.shift_def_id]?.status !== 'active'" size="small" type="info">已停用</el-tag>
+              </div>
               <div class="dim">{{ fmtTime(shiftMap[r.shift_def_id]) }} · {{ shiftMap[r.shift_def_id]?.required_count }} 人/班</div>
               <div v-if="editMode" class="shift-hint">
                 点击组设起点 · <button class="add-link" type="button" @click="addGroup(r)">+ 加一组</button>
@@ -567,12 +590,18 @@ onMounted(load)
                   :placeholder="`选${shiftMap[r.shift_def_id]?.required_count ?? 0}人`"
                   @click.stop
                 >
-                  <el-option v-for="p in persons" :key="p.id" :label="p.name" :value="p.id" />
+                  <el-option
+                  v-for="p in persons"
+                  :key="p.id"
+                  :label="p.status === 'active' ? p.name : `${p.name}（已停用）`"
+                  :value="p.id"
+                  :disabled="p.status !== 'active'"
+                />
                 </el-select>
               </template>
               <template v-else>
                 <span class="gno-badge">{{ gi + 1 }}</span>
-                <span class="names-text" :title="groupNames(group).join(' / ')">{{ groupNames(group).join(' / ') }}</span>
+                <span class="names-text" :title="groupNamesMarked(group).join(' / ')">{{ groupNamesMarked(group).join(' / ') }}</span>
               </template>
             </div>
           </div>
@@ -583,7 +612,7 @@ onMounted(load)
       <div class="pv-wrap">
         <div class="preview-head">
           <span>
-            预览未来 {{ PREVIEW_DAYS }} 天
+            循环预览 {{ PREVIEW_DAYS }} 天
             <span class="dim">· 生效日期 {{ previewStart || '—' }}</span>
           </span>
         </div>
@@ -684,7 +713,15 @@ onMounted(load)
               <el-button link type="primary" size="small" @click="openView(v)">查看</el-button>
               <el-button v-if="v.is_draft" link type="primary" size="small" @click="editDraftFromHistory(v)">编辑</el-button>
               <el-button v-if="v.is_draft" link type="danger" size="small" @click="deleteDraftVersion(v)">删除</el-button>
-              <el-button v-if="!v.is_draft" link type="warning" size="small" @click="restoreAsDraft(v)">恢复为草稿</el-button>
+              <el-button
+                v-if="!v.is_draft"
+                link
+                type="warning"
+                size="small"
+                :disabled="!!draftVersion"
+                :title="draftVersion ? '已有未发布草稿，请先发布或放弃' : ''"
+                @click="restoreAsDraft(v)"
+              >恢复为草稿</el-button>
             </div>
           </div>
         </div>
@@ -707,7 +744,10 @@ onMounted(load)
             <div class="shift-label">
               <span class="color-dot" :style="{ background: shiftMap[r.shift_def_id]?.color ?? '#409eff' }" />
               <div class="shift-meta">
-                <div class="shift-name">{{ shiftMap[r.shift_def_id]?.name ?? `班次${r.shift_def_id}` }}</div>
+                <div class="shift-name">
+                  {{ shiftMap[r.shift_def_id]?.name ?? `班次${r.shift_def_id}` }}
+                  <el-tag v-if="shiftMap[r.shift_def_id]?.status !== 'active'" size="small" type="info">已停用</el-tag>
+                </div>
                 <div class="dim">{{ fmtTime(shiftMap[r.shift_def_id]) }} · {{ r.groups.length }} 组循环</div>
               </div>
             </div>
@@ -719,14 +759,14 @@ onMounted(load)
                 :style="comboStyle(viewColorMap, group)"
               >
                 <span class="gno-badge">{{ gi + 1 }}</span>
-                <span class="names-text" :title="groupNames(group).join(' / ')">{{ groupNames(group).join(' / ') }}</span>
+                <span class="names-text" :title="groupNamesMarked(group).join(' / ')">{{ groupNamesMarked(group).join(' / ') }}</span>
               </div>
             </div>
           </div>
         </div>
         <div class="pv-wrap">
           <div class="preview-head">
-            <span>预览未来 {{ PREVIEW_DAYS }} 天 <span class="dim">· 生效日期 {{ viewVersion.effective_from }}</span></span>
+            <span>循环预览 {{ PREVIEW_DAYS }} 天 <span class="dim">· 生效日期 {{ viewVersion.effective_from }}</span></span>
           </div>
           <div class="preview-scroll">
             <table class="preview-table">
