@@ -105,7 +105,8 @@ export interface RosterItem {
   leave_request_id: number | null
   coverage_id: number | null
   conflict_reason: string | null
-  person_name?: string
+  person_name: string
+  original_person_name: string | null
 }
 
 export interface LeaveOption {
