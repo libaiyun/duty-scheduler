@@ -12,7 +12,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'shift-click', payload: { items: RosterItem[]; shiftDefId: number; dutyDate: string }): void
+  (e: 'shift-click', payload: { items: RosterItem[]; shiftDefId: number; dutyDate: string; originalEvent?: MouseEvent }): void
 }>()
 
 const monthStart = computed(() => dayjs(props.month + '-01'))
@@ -30,11 +30,12 @@ function itemsOf(day: dayjs.Dayjs): RosterItem[] {
   return props.items.filter((i) => i.duty_date === key)
 }
 
-function onShiftClick(day: dayjs.Dayjs, group: { items: RosterItem[]; shiftDefId: number }): void {
+function onShiftClick(day: dayjs.Dayjs, group: { items: RosterItem[]; shiftDefId: number; originalEvent?: MouseEvent }): void {
   emit('shift-click', {
     items: group.items,
     shiftDefId: group.shiftDefId,
     dutyDate: day.format('YYYY-MM-DD'),
+    originalEvent: group.originalEvent,
   })
 }
 </script>

@@ -12,7 +12,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'shift-click', group: { items: RosterItem[]; shiftDefId: number }): void
+  (e: 'shift-click', group: { items: RosterItem[]; shiftDefId: number; originalEvent?: MouseEvent }): void
 }>()
 
 const isToday = computed(() => props.day.isSame(dayjs(), 'day'))
@@ -59,8 +59,8 @@ function chipStyle(group: RosterItem[]): Record<string, string> {
   }
 }
 
-function onChipClick(group: RosterItem[]): void {
-  emit('shift-click', { items: group, shiftDefId: group[0].shift_def_id })
+function onChipClick(group: RosterItem[], e?: MouseEvent): void {
+  emit('shift-click', { items: group, shiftDefId: group[0].shift_def_id, originalEvent: e })
 }
 </script>
 
@@ -79,7 +79,7 @@ function onChipClick(group: RosterItem[]): void {
          class="chip" :class="{ mine: hasMe(group) }"
          :style="chipStyle(group)"
          :title="`${group[0].shift_name} ${group[0].start_time}-${group[0].end_time <= group[0].start_time ? '次日' : ''}${group[0].end_time}`"
-         @click="onChipClick(group)">
+         @click="onChipClick(group, $event)">
       <span v-if="cornerMark(group)" class="corner">{{ cornerMark(group) }}</span>
       <span class="shift-name">{{ group[0].shift_name }}</span>
       <span class="persons">
