@@ -21,6 +21,11 @@ async function load(): Promise<void> {
   rows.value = await api.shifts()
 }
 
+/** 时间显示统一为 HH:mm，与模板页一致 */
+function hm(t: string): string {
+  return t.slice(0, 5)
+}
+
 function openCreate(): void {
   editingId.value = null
   form.value = emptyForm()
@@ -60,7 +65,35 @@ async function save(): Promise<void> {
   await load()
 }
 
+/** 班次是否被当前模板或草稿引用 */
+async function usedByTemplate(id: number): Promise<boolean> {
+  const tpl = await api.template()
+  if (!tpl) return false
+  const ids = [tpl.current_version_id, tpl.draft_version?.id].filter((v): v is number => v != null)
+  for (const vid of ids) {
+    const detail = await api.getVersion(tpl.id, vid)
+    if (detail.shifts.some((s) => s.shift_def_id === id)) return true
+  }
+  return false
+}
+
 async function disable(row: ShiftOut): Promise<void> {
+  let used = false
+  try {
+    used = await usedByTemplate(row.id)
+  } catch {
+    used = false
+  }
+  const message = used
+    ? `班次「${row.name}」正在当前排班模板中使用，停用后模板将无法保存，需重新启用。确认停用？`
+    : `停用后，后续排班与新建模板不再使用班次「${row.name}」。确认停用？`
+  try {
+    await ElMessageBox.confirm(message, '停用班次', {
+      type: 'warning', confirmButtonText: '停用', cancelButtonText: '取消',
+    })
+  } catch {
+    return
+  }
   await api.disableShift(row.id)
   ElMessage.success(`已停用「${row.name}」，后续排班模板不再生成该班次`)
   await load()
@@ -102,10 +135,12 @@ onMounted(load)
     </div>
     <el-table :data="rows">
       <el-table-column prop="name" label="名称" width="110" />
-      <el-table-column prop="start_time" label="开始" width="100" />
+      <el-table-column label="开始" width="100">
+        <template #default="{ row }">{{ hm(row.start_time) }}</template>
+      </el-table-column>
       <el-table-column label="结束" width="120">
         <template #default="{ row }">
-          <span v-if="row.end_time <= row.start_time" style="color: #e6a23c">次日 </span>{{ row.end_time }}
+          <span v-if="row.end_time <= row.start_time" style="color: #e6a23c">次日 </span>{{ hm(row.end_time) }}
         </template>
       </el-table-column>
       <el-table-column prop="required_count" label="人数" width="80" />
