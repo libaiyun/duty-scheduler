@@ -30,7 +30,37 @@ async def get_roster(
     if rid is not None:
         stmt = stmt.where(DutyShift.room_id == rid)
     rows = (await db.execute(stmt.order_by(DutyShift.duty_date, DutyShift.shift_def_id, DutyShift.slot_index))).scalars().all()
-    return rows
+
+    # Bulk query person names to avoid N+1
+    act_ids = {r.actual_person_id for r in rows}
+    org_ids = {r.original_person_id for r in rows if r.original_person_id}
+    all_ids = act_ids | org_ids
+    people_rows = (await db.execute(select(Person).where(Person.id.in_(all_ids)))).scalars().all()
+    name_by_id = {p.id: p.name for p in people_rows}
+
+    return [
+        RosterItemOut.model_validate({
+            "id": ds.id,
+            "duty_date": ds.duty_date,
+            "shift_def_id": ds.shift_def_id,
+            "slot_index": ds.slot_index,
+            "shift_name": ds.shift_name,
+            "start_time": ds.start_time,
+            "end_time": ds.end_time,
+            "required_count": ds.required_count,
+            "color": ds.color,
+            "original_person_id": ds.original_person_id,
+            "actual_person_id": ds.actual_person_id,
+            "status": ds.status,
+            "mark": ds.mark,
+            "leave_request_id": ds.leave_request_id,
+            "coverage_id": ds.coverage_id,
+            "conflict_reason": ds.conflict_reason,
+            "person_name": name_by_id.get(ds.actual_person_id, ""),
+            "original_person_name": name_by_id.get(ds.original_person_id),
+        })
+        for ds in rows
+    ]
 
 
 @router.post("/extend")
@@ -50,7 +80,38 @@ async def list_conflicts(room_id: int | None = None, db: AsyncSession = Depends(
     stmt = select(DutyShift).where(DutyShift.status == DutyStatus.conflict)
     if rid is not None:
         stmt = stmt.where(DutyShift.room_id == rid)
-    return (await db.execute(stmt)).scalars().all()
+    rows = (await db.execute(stmt)).scalars().all()
+
+    # Bulk query person names to avoid N+1
+    act_ids = {r.actual_person_id for r in rows}
+    org_ids = {r.original_person_id for r in rows if r.original_person_id}
+    all_ids = act_ids | org_ids
+    people_rows = (await db.execute(select(Person).where(Person.id.in_(all_ids)))).scalars().all()
+    name_by_id = {p.id: p.name for p in people_rows}
+
+    return [
+        RosterItemOut.model_validate({
+            "id": ds.id,
+            "duty_date": ds.duty_date,
+            "shift_def_id": ds.shift_def_id,
+            "slot_index": ds.slot_index,
+            "shift_name": ds.shift_name,
+            "start_time": ds.start_time,
+            "end_time": ds.end_time,
+            "required_count": ds.required_count,
+            "color": ds.color,
+            "original_person_id": ds.original_person_id,
+            "actual_person_id": ds.actual_person_id,
+            "status": ds.status,
+            "mark": ds.mark,
+            "leave_request_id": ds.leave_request_id,
+            "coverage_id": ds.coverage_id,
+            "conflict_reason": ds.conflict_reason,
+            "person_name": name_by_id.get(ds.actual_person_id, ""),
+            "original_person_name": name_by_id.get(ds.original_person_id),
+        })
+        for ds in rows
+    ]
 
 
 @router.post("/conflicts/{duty_shift_id}/resolve", response_model=RosterItemOut)
