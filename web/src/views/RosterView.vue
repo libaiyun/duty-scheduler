@@ -58,6 +58,12 @@ function switchView(): void {
 
 const TZ = '+08:00'
 
+function onShiftClick(payload: { items: RosterItem[]; shiftDefId: number; dutyDate: string }): void {
+  // 优先选我自己的那个 item，否则取第一个
+  const mine = payload.items.find((i) => i.actual_person_id === myId.value)
+  pick(mine ?? payload.items[0])
+}
+
 function shiftEnded(item: RosterItem): boolean {
   const now = dayjs(dayjs().format('YYYY-MM-DDTHH:mm:ss') + TZ)
   let end = dayjs(item.duty_date + 'T' + item.end_time + TZ)
@@ -149,7 +155,7 @@ onMounted(load)
     <el-alert v-if="selected" :closable="false" type="warning" show-icon
               :title="`已选中：${selected.duty_date} ${selected.shift_name}，点击对方班次完成换班配对`" />
 
-    <RosterCalendar v-if="view === 'month'" :month="month" :items="items" :my-id="myId" :selected-id="selected?.id ?? null" @pick="pick" />
+    <RosterCalendar v-if="view === 'month'" :month="month" :items="items" :my-id="myId" @shift-click="onShiftClick" />
 
     <div v-else class="week-list">
       <el-card v-for="row in weekRows" :key="row.day.format('YYYY-MM-DD')" class="week-day">
