@@ -9,6 +9,7 @@ const props = defineProps<{
   items: RosterItem[]
   myId: number
   monthStart: dayjs.Dayjs
+  highlightedKeys: Set<string>
 }>()
 
 const emit = defineEmits<{
@@ -76,7 +77,10 @@ function onChipClick(group: RosterItem[], e?: MouseEvent): void {
     </div>
 
     <div v-for="group in groups" :key="group[0].shift_def_id"
-         class="chip" :class="{ mine: hasMe(group) }"
+         class="chip" :class="{
+           mine: hasMe(group),
+           highlighted: highlightedKeys.has(day.format('YYYY-MM-DD') + '-' + group[0].shift_def_id),
+         }"
          :style="chipStyle(group)"
          :title="`${group[0].shift_name} ${group[0].start_time}-${group[0].end_time <= group[0].start_time ? '次日' : ''}${group[0].end_time}`"
          @click="onChipClick(group, $event)">
@@ -161,6 +165,18 @@ function onChipClick(group: RosterItem[], e?: MouseEvent): void {
 
 .chip.mine {
   outline: 1.5px dashed currentColor;
+}
+
+.chip.highlighted {
+  outline: 2px solid #e6a23c;
+  outline-offset: 1px;
+  box-shadow: 0 0 0 2px rgba(230, 162, 60, 0.25);
+  animation: pulse-hl 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse-hl {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(230, 162, 60, 0.25); }
+  50% { box-shadow: 0 0 0 4px rgba(230, 162, 60, 0.45); }
 }
 
 .shift-name {

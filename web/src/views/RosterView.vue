@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import { api } from '@/api/endpoints'
 import type { PersonOut, RosterItem } from '@/api/types'
@@ -46,6 +46,43 @@ const candidateMyItems = computed(() => items.value.filter(i => i.actual_person_
 const subDialogVisible = ref(false)
 const subGroup = ref<RosterItem[]>([])
 const persons = ref<{ id: number; name: string }[]>([])
+
+// ============== POPOVER CLOSE: click-outside + ESC ==============
+function onDocClick(e: MouseEvent) {
+  if (!popoverVisible.value) return
+  const t = e.target as HTMLElement
+  // 忽略 popover 本身 + 内部元素
+  if (t.closest('.shift-popover')) return
+  // 忽略 chip 本身（chip click 会触发新 popover 或配对流程）
+  if (t.closest('.chip')) return
+  popoverVisible.value = false
+}
+function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape') {
+    popoverVisible.value = false
+    if (pairMode.value) {
+      resetPairMode()
+      ElMessage.info('已取消配对')
+    }
+  }
+}
+
+// ============== HIGHLIGHT KEYS ==============
+/** 换班/批量换班模式下需要高亮的 chip keys: `${dutyDate}-${shiftDefId}` */
+const highlightedKeys = computed(() => {
+  const s = new Set<string>()
+  if (pairMode.value === 'swap' && swapA.value) {
+    s.add(`${swapA.value.duty_date}-${swapA.value.shift_def_id}`)
+  } else if (pairMode.value === 'swap-batch') {
+    for (const it of swapBatchMine.value) {
+      s.add(`${it.duty_date}-${it.shift_def_id}`)
+    }
+    for (const it of swapBatchTheirs.value) {
+      s.add(`${it.duty_date}-${it.shift_def_id}`)
+    }
+  }
+  return s
+})
 
 // ============== DIRECTOR CONFLICT ==============
 const conflictDays = computed(() => {
@@ -258,8 +295,17 @@ async function extendRoster() {
 
 // ============== LIFECYCLE ==============
 watch(month, load)
-onMounted(async () => { await load(); await loadPersons() })
-onBeforeUnmount(resetPairMode)
+onMounted(async () => {
+  document.addEventListener('click', onDocClick)
+  document.addEventListener('keydown', onKeydown)
+  await load()
+  await loadPersons()
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('click', onDocClick)
+  document.removeEventListener('keydown', onKeydown)
+  resetPairMode()
+})
 </script>
 
 <template>
@@ -318,6 +364,7 @@ onBeforeUnmount(resetPairMode)
         :month="month"
         :items="items"
         :my-id="myId"
+        :highlighted-keys="highlightedKeys"
         @shift-click="onShiftClick"
       />
     </div>

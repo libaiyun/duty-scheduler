@@ -9,6 +9,7 @@ const props = defineProps<{
   month: string            // 'YYYY-MM' format
   items: RosterItem[]      // ALL items for the visible 6-week window
   myId: number
+  highlightedKeys: Set<string>
 }>()
 
 const emit = defineEmits<{
@@ -55,6 +56,7 @@ function onShiftClick(day: dayjs.Dayjs, group: { items: RosterItem[]; shiftDefId
         :items="itemsOf(day)"
         :my-id="myId"
         :month-start="monthStart"
+        :highlighted-keys="highlightedKeys"
         @shift-click="(g) => onShiftClick(day, g)"
       />
     </template>
