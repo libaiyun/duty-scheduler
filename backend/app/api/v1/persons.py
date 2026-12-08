@@ -21,8 +21,11 @@ manager = require_roles(Role.director, Role.admin)
 async def list_persons(
     room_id: int | None = None,
     db: AsyncSession = Depends(get_session),
-    actor: Person = Depends(manager),
+    actor: Person = Depends(get_current_person),
 ):
+    # operator/maintenance 只能看自己机房；director/admin 可指定或跨机房
+    if actor.role not in (Role.director, Role.admin) and room_id is None:
+        room_id = actor.room_id
     rid = resolve_room(actor, room_id)
     stmt = select(Person).order_by(Person.id)
     if rid is not None:
