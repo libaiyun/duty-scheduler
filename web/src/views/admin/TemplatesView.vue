@@ -542,7 +542,7 @@ onMounted(load)
               v-for="(group, gi) in r.groups"
               :key="gi"
               class="gcard"
-              :class="{ 'is-start': (r.startIndex ?? 0) === gi, editable: editMode, compact: !editMode }"
+              :class="{ 'is-start': editMode && (r.startIndex ?? 0) === gi, editable: editMode, compact: !editMode }"
               :style="comboStyle(pageColorMap, group)"
               @click="editMode && setStart(r, gi)"
             >
@@ -563,8 +563,6 @@ onMounted(load)
                   class="group-select"
                   multiple
                   :multiple-limit="shiftMap[r.shift_def_id]?.required_count ?? 0"
-                  collapse-tags
-                  collapse-tags-tooltip
                   size="small"
                   :placeholder="`选${shiftMap[r.shift_def_id]?.required_count ?? 0}人`"
                   @click.stop
@@ -573,9 +571,8 @@ onMounted(load)
                 </el-select>
               </template>
               <template v-else>
-                <span class="gi">{{ gi + 1 }}</span>
+                <span class="gno-badge">{{ gi + 1 }}</span>
                 <span class="names-text" :title="groupNames(group).join(' / ')">{{ groupNames(group).join(' / ') }}</span>
-                <span v-if="(r.startIndex ?? 0) === gi" class="start-tag">起点</span>
               </template>
             </div>
           </div>
@@ -719,12 +716,10 @@ onMounted(load)
                 v-for="(group, gi) in r.groups"
                 :key="gi"
                 class="gcard compact"
-                :class="{ 'is-start': gi === 0 }"
                 :style="comboStyle(viewColorMap, group)"
               >
-                <span class="gi">{{ gi + 1 }}</span>
+                <span class="gno-badge">{{ gi + 1 }}</span>
                 <span class="names-text" :title="groupNames(group).join(' / ')">{{ groupNames(group).join(' / ') }}</span>
-                <span v-if="gi === 0" class="start-tag">起点</span>
               </div>
             </div>
           </div>
@@ -805,19 +800,24 @@ onMounted(load)
   padding: 4px 8px; border: 1px solid #dcdfe6; border-left: 3px solid var(--g, #dcdfe6);
   border-radius: 6px; background: #fff;
 }
-.gcard.editable { position: relative; cursor: pointer; padding: 10px 6px 4px; min-height: 40px; }
+.gcard.editable { position: relative; cursor: pointer; padding: 10px 6px 4px; min-width: 160px; min-height: 40px; }
 .gcard.editable:hover { background: #f5f9ff; }
 .gcard.is-start { box-shadow: inset 0 0 0 1px var(--g); }
-.gcard .gi { font-size: 12px; color: #909399; min-width: 12px; text-align: center; font-family: ui-monospace, Menlo, Consolas, monospace; }
 .gno-badge { position: absolute; top: -7px; left: 6px; background: #fff; padding: 0 4px; font-size: 11px; line-height: 14px; color: #909399; font-family: ui-monospace, Menlo, Consolas, monospace; }
 .card-ops { position: absolute; top: -7px; right: 6px; display: flex; align-items: center; gap: 4px; background: #fff; padding: 0 4px; line-height: 14px; }
 .card-ops .start-tag { margin-left: 0; padding: 0 4px; font-size: 11px; line-height: 14px; }
 .start-tag { margin-left: auto; padding: 0 6px; border: 1px solid #dcdfe6; border-radius: 10px; background: #f4f4f5; color: #303133; font-size: 12px; line-height: 18px; }
 .gdel { border: 0; background: transparent; color: #909399; cursor: pointer; font-size: 12px; line-height: 1; padding: 0 2px; }
 .gdel:hover { color: #f56c6c; }
-.gcard.compact { flex-direction: row; align-items: center; min-height: 34px; }
+.gcard.compact { position: relative; flex-direction: row; align-items: center; min-height: 34px; }
 .names-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: #303133; }
 .group-select { width: 100%; }
+.group-select :deep(.el-select__tags),
+.group-select :deep(.el-select__selection),
+.group-select :deep(.el-select__selected-item) { flex-wrap: nowrap; }
+.group-select :deep(.el-tag) { max-width: 100%; padding: 0 4px; }
+.group-select :deep(.el-tag__content),
+.group-select :deep(.el-select__tags-text) { overflow: hidden; text-overflow: ellipsis; }
 .shift-hint { color: #909399; }
 .add-link { padding: 0; border: 0; background: transparent; color: #409eff; font-size: 12px; cursor: pointer; }
 .add-link:hover { color: #66b1ff; }
