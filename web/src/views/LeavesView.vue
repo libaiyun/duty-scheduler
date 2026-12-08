@@ -1,21 +1,26 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 
 import { api } from '@/api/endpoints'
-import type { LeaveOut } from '@/api/types'
+import type { LeaveOut, RosterItem } from '@/api/types'
 import LeaveDialog from '@/components/LeaveDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const rows = ref<LeaveOut[]>([])
-const dialog = ref(false)
+const dialogVisible = ref(false)
 const loading = ref(false)
+const myRoster = ref<RosterItem[]>([])
 
 const statusLabel: Record<string, string> = {
   pending: '待审批', awaiting_coverage: '待顶班', approved: '已生效',
   rejected: '已驳回', withdrawn: '已撤回', voided: '已作废',
 }
+
+const candidateItems = computed(() =>
+  myRoster.value.filter(i => i.actual_person_id === auth.user?.id),
+)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -24,6 +29,21 @@ async function load(): Promise<void> {
   } finally {
     loading.value = false
   }
+}
+
+async function loadRoster(): Promise<void> {
+  const from = new Date()
+  const to = new Date()
+  to.setDate(to.getDate() + 90)
+  const fmt = (d: Date) => d.toISOString().slice(0, 10)
+  try {
+    myRoster.value = await api.roster(fmt(from), fmt(to))
+  } catch { /* ignore */ }
+}
+
+async function openDialog() {
+  await loadRoster()
+  dialogVisible.value = true
 }
 
 async function withdraw(row: LeaveOut): Promise<void> {
@@ -43,7 +63,7 @@ onMounted(load)
   <div class="page" v-loading="loading">
     <div class="page-title">
       <h3>我的请假</h3>
-      <el-button v-if="auth.user?.role === 'operator'" type="primary" @click="dialog = true">发起请假</el-button>
+      <el-button v-if="auth.user?.role === 'operator'" type="primary" @click="openDialog">发起请假</el-button>
     </div>
     <el-table :data="rows">
       <el-table-column prop="date_from" label="开始" width="110" />
@@ -70,6 +90,11 @@ onMounted(load)
       </el-table-column>
     </el-table>
 
-    <LeaveDialog v-model="dialog" @created="load" />
+    <LeaveDialog
+      v-model:visible="dialogVisible"
+      :preselected="[]"
+      :candidate-items="candidateItems"
+      @submitted="load"
+    />
   </div>
 </template>
