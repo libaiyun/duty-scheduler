@@ -213,6 +213,16 @@ async function onShiftClick(payload: { items: RosterItem[]; shiftDefId: number; 
   popoverVisible.value = true
 }
 
+// ============== BATCH SWAP ==============
+function startBatchSwap(): void {
+  pairMode.value = 'swap-batch'
+  batchStep.value = 'mine'
+  swapBatchMine.value = []
+  swapBatchTheirs.value = []
+  popoverVisible.value = false
+  ElMessage.info('批量换班第一步：依次点多个自己的班次')
+}
+
 // ============== POPOVER ACTION ==============
 function onPopoverAction(action: ShiftAction) {
   popoverVisible.value = false
@@ -222,13 +232,6 @@ function onPopoverAction(action: ShiftAction) {
       pairMode.value = 'swap'
       swapA.value = first
       ElMessage.info('已选 A 班次，请点 B 班次完成配对')
-      break
-    case 'swap-batch':
-      pairMode.value = 'swap-batch'
-      batchStep.value = 'mine'
-      swapBatchMine.value = []
-      swapBatchTheirs.value = []
-      ElMessage.info('批量换班第一步：依次点多个自己的班次')
       break
     case 'substitute':
       subGroup.value = popoverGroup.value
@@ -327,6 +330,9 @@ onBeforeUnmount(() => {
         <el-button size="small" @click="gotoToday">📅 回到本月</el-button>
       </div>
       <div class="toolbar-right">
+        <el-button size="small" type="primary" plain :disabled="pairMode !== null" @click="startBatchSwap">
+          🔄 批量换班
+        </el-button>
         <el-button v-if="auth.isDirector" size="small" type="success" @click="extendRoster">
           ↻ 续展 90 天
         </el-button>

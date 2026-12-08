@@ -6,7 +6,6 @@ import type { RosterItem } from '@/api/types'
 
 export type ShiftAction =
   | { kind: 'swap' }
-  | { kind: 'swap-batch' }
   | { kind: 'substitute' }
   | { kind: 'leave' }
   | { kind: 'log' }
@@ -50,7 +49,6 @@ function actionKind(item: RosterItem): string {
 const actions = computed(() => {
   const list: { kind: ShiftAction['kind']; label: string; icon: string }[] = [
     { kind: 'swap', label: '发起换班', icon: '🔄' },
-    { kind: 'swap-batch', label: '批量换班（多对多）', icon: '🔄' },
   ]
   if (amInvolved.value) {
     list.push({ kind: 'substitute', label: '找人代班', icon: '↗' })
