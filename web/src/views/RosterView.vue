@@ -22,6 +22,7 @@ const router = useRouter()
 const month = ref(dayjs().format('YYYY-MM'))
 const items = ref<RosterItem[]>([])
 const loading = ref(false)
+const exporting = ref(false)
 
 // ============== PAIR MODE STATE MACHINE ==============
 type PairMode = null | 'swap' | 'swap-batch'
@@ -305,6 +306,33 @@ async function extendRoster() {
   } catch { /* axios interceptor handles errors */ }
 }
 
+function parseFilename(disposition: string | undefined): string {
+  if (!disposition) return ''
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(disposition)
+  if (star) return decodeURIComponent(star[1])
+  const plain = /filename="?([^";]+)"?/i.exec(disposition)
+  return plain ? plain[1] : ''
+}
+
+async function exportRoster() {
+  exporting.value = true
+  try {
+    const resp = await api.exportRoster(month.value)
+    const filename =
+      parseFilename(resp.headers['content-disposition']) || `值班表-${month.value}.xlsx`
+    const url = URL.createObjectURL(resp.data)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    a.click()
+    URL.revokeObjectURL(url)
+  } catch {
+    /* axios 拦截器统一提示 */
+  } finally {
+    exporting.value = false
+  }
+}
+
 // ============== LIFECYCLE ==============
 watch(month, async () => {
   await load()
@@ -341,6 +369,9 @@ onBeforeUnmount(() => {
         <el-button size="small" @click="gotoToday">📅 回到本月</el-button>
       </div>
       <div class="toolbar-right">
+        <el-button size="small" type="success" plain :loading="exporting" @click="exportRoster">
+          ⬇ 导出值班表
+        </el-button>
         <el-button
           v-if="auth.isOperator"
           size="small"

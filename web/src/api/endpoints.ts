@@ -16,6 +16,11 @@ export const api = {
 
   roster: (dateFrom: string, dateTo: string, roomId?: number) =>
     http.get<RosterItem[]>('/roster', { params: { date_from: dateFrom, date_to: dateTo, room_id: roomId } }).then((r) => r.data),
+  exportRoster: (month: string, roomId?: number) =>
+    http.get<Blob>('/roster/export', {
+      params: { month, room_id: roomId },
+      responseType: 'blob',
+    }),
   rosterConflicts: (roomId?: number) =>
     http.get<RosterItem[]>('/roster/conflicts', { params: { room_id: roomId } }).then((r) => r.data),
   resolveConflict: (id: number, action: 'keep' | 'apply') =>
