@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { api } from '@/api/endpoints'
-import type { LeaveOption, LeavePick, PersonOut, RosterItem } from '@/api/types'
-import LeaveDrawer from '@/components/LeaveDrawer.vue'
+import type { PersonOut, RosterItem } from '@/api/types'
 import RosterCalendar from '@/components/RosterCalendar.vue'
 import ShiftPopover from '@/components/ShiftPopover.vue'
 import type { ShiftAction } from '@/components/ShiftPopover.vue'
@@ -40,17 +39,6 @@ const popoverStyle = ref<Record<string, string>>({})
 // ============== DIALOGS ==============
 const swapDialogVisible = ref(false)
 const swapPairs = ref<{ a: RosterItem; b: RosterItem }[]>([])
-
-const leaveDialogVisible = ref(false)
-const leaveMode = ref(false)
-const leaveSelected = ref<LeavePick[]>([])
-const leaveAvailable = ref<LeaveOption[]>([])
-const leaveSkipped = ref<LeaveOption[]>([])
-const leaveOptionsLoading = ref(false)
-const leaveSubmitting = ref(false)
-const leaveRangeFrom = ref('')
-const leaveRangeTo = ref('')
-let leaveReqSeq = 0
 
 const subDialogVisible = ref(false)
 const subGroup = ref<RosterItem[]>([])
@@ -91,23 +79,6 @@ const highlightedKeys = computed(() => {
     }
   }
   return s
-})
-
-/** 请假模式下日历只保留本人原值班班次（多人班次整组保留） */
-const calendarItems = computed(() => {
-  if (!leaveMode.value) return items.value
-  return items.value.filter(i => i.original_person_id === myId.value)
-})
-
-const leaveSelectedIds = computed(() => new Set(leaveSelected.value.map(p => p.duty_shift_id)))
-
-const leaveDisabledMap = computed(() => {
-  const m = new Map<number, string>()
-  if (!leaveMode.value) return m
-  for (const s of leaveSkipped.value) {
-    if (s.reason) m.set(s.duty_shift_id, s.reason)
-  }
-  return m
 })
 
 // ============== DIRECTOR CONFLICT ==============
@@ -155,89 +126,6 @@ async function loadPersons() {
   } catch { /* ignore */ }
 }
 
-/** 当前月日历网格的首尾日期（与 load 的拉取范围一致） */
-function monthGridRange(): { from: string; to: string } {
-  const first = dayjs(month.value + '-01')
-  return {
-    from: first.startOf('week').format('YYYY-MM-DD'),
-    to: first.endOf('month').endOf('week').format('YYYY-MM-DD'),
-  }
-}
-
-function toLeavePick(it: RosterItem): LeavePick {
-  return {
-    duty_shift_id: it.id,
-    duty_date: it.duty_date,
-    shift_name: it.shift_name,
-    start_time: it.start_time,
-    end_time: it.end_time,
-  }
-}
-
-async function fetchLeaveOptions(from: string, to: string) {
-  const seq = ++leaveReqSeq
-  leaveOptionsLoading.value = true
-  try {
-    const res = await api.leaveOptions(from, to)
-    if (seq !== leaveReqSeq) return
-    leaveAvailable.value = res.available
-    leaveSkipped.value = res.skipped
-  } finally {
-    if (seq === leaveReqSeq) leaveOptionsLoading.value = false
-  }
-}
-
-async function openLeaveDrawer(preselect: RosterItem[] = []) {
-  resetPairMode()
-  leaveMode.value = true
-  leaveDialogVisible.value = true
-  const merged = new Map<number, LeavePick>()
-  for (const p of leaveSelected.value) merged.set(p.duty_shift_id, p)
-  for (const it of preselect) {
-    if (it.original_person_id === myId.value) merged.set(it.id, toLeavePick(it))
-  }
-  leaveSelected.value = Array.from(merged.values())
-  const range = monthGridRange()
-  leaveRangeFrom.value = range.from
-  leaveRangeTo.value = range.to
-  await fetchLeaveOptions(range.from, range.to)
-}
-
-function closeLeaveDrawer() {
-  leaveReqSeq++ // 作废仍在途的 options 请求
-  leaveMode.value = false
-  leaveSelected.value = []
-  leaveAvailable.value = []
-  leaveSkipped.value = []
-}
-
-watch(leaveDialogVisible, (v) => {
-  if (!v) closeLeaveDrawer()
-})
-
-function toggleLeavePick(pick: LeavePick) {
-  const idx = leaveSelected.value.findIndex(p => p.duty_shift_id === pick.duty_shift_id)
-  if (idx >= 0) leaveSelected.value.splice(idx, 1)
-  else leaveSelected.value.push(pick)
-}
-
-async function submitLeave(payload: { leaveType: string; reason: string }) {
-  if (!leaveSelected.value.length || leaveSubmitting.value) return
-  leaveSubmitting.value = true
-  try {
-    await api.createLeave({
-      leave_type: payload.leaveType,
-      reason: payload.reason || payload.leaveType,
-      shift_ids: leaveSelected.value.map(p => p.duty_shift_id),
-    })
-    ElMessage.success('请假已提交，等待顶班')
-    leaveDialogVisible.value = false
-    await load()
-  } finally {
-    leaveSubmitting.value = false
-  }
-}
-
 // ============== MONTH NAV ==============
 function gotoMonth(dir: number) {
   month.value = dayjs(month.value + '-01').add(dir, 'month').format('YYYY-MM')
@@ -268,27 +156,6 @@ function resetPairMode() {
 
 // ============== SHIFT CLICK — KEY ORCHESTRATION ==============
 async function onShiftClick(payload: { items: RosterItem[]; shiftDefId: number; dutyDate: string; originalEvent?: MouseEvent }) {
-  // --- LEAVE MODE: 点选本人班次加入/移出请假清单 ---
-  if (leaveMode.value) {
-    const mine = payload.items.filter(i => i.original_person_id === myId.value)
-    if (!mine.length) return
-    const disabled = mine.filter(i => leaveDisabledMap.value.has(i.id))
-    if (disabled.length) {
-      ElMessage.warning(leaveDisabledMap.value.get(disabled[0].id)!)
-    }
-    const selectable = mine.filter(i => !leaveDisabledMap.value.has(i.id))
-    if (!selectable.length) return
-    const allSelected = selectable.every(i => leaveSelectedIds.value.has(i.id))
-    for (const it of selectable) {
-      if (allSelected) {
-        toggleLeavePick(toLeavePick(it))
-      } else if (!leaveSelectedIds.value.has(it.id)) {
-        toggleLeavePick(toLeavePick(it))
-      }
-    }
-    return
-  }
-
   // --- PAIR MODE: 单对单 swap 第二步 ---
   if (pairMode.value === 'swap' && swapA.value) {
     const b = payload.items.find(i => i.id !== swapA.value!.id) ?? payload.items[0]
@@ -358,7 +225,6 @@ async function onShiftClick(payload: { items: RosterItem[]; shiftDefId: number; 
 
 // ============== BATCH SWAP ==============
 function startBatchSwap(): void {
-  if (leaveMode.value) leaveDialogVisible.value = false
   pairMode.value = 'swap-batch'
   batchStep.value = 'mine'
   swapBatchMine.value = []
@@ -442,12 +308,6 @@ async function extendRoster() {
 // ============== LIFECYCLE ==============
 watch(month, async () => {
   await load()
-  if (leaveMode.value) {
-    const range = monthGridRange()
-    leaveRangeFrom.value = range.from
-    leaveRangeTo.value = range.to
-    await fetchLeaveOptions(range.from, range.to)
-  }
 })
 onMounted(async () => {
   document.addEventListener('click', onDocClick)
@@ -529,12 +389,9 @@ onBeforeUnmount(() => {
     <div class="calendar-wrap">
       <RosterCalendar
         :month="month"
-        :items="calendarItems"
+        :items="items"
         :my-id="myId"
         :highlighted-keys="highlightedKeys"
-        :leave-mode="leaveMode"
-        :leave-selected-ids="leaveSelectedIds"
-        :leave-disabled="leaveDisabledMap"
         @shift-click="onShiftClick"
       />
     </div>
@@ -565,20 +422,6 @@ onBeforeUnmount(() => {
       v-model:visible="swapDialogVisible"
       :pairs="swapPairs"
       @confirm="onSwapConfirm"
-    />
-
-    <LeaveDrawer
-      v-model:visible="leaveDialogVisible"
-      :selected="leaveSelected"
-      :available="leaveAvailable"
-      :skipped="leaveSkipped"
-      :loading="leaveOptionsLoading"
-      :submitting="leaveSubmitting"
-      :range-from="leaveRangeFrom"
-      :range-to="leaveRangeTo"
-      @toggle="toggleLeavePick"
-      @query="(range) => fetchLeaveOptions(range.from, range.to)"
-      @submit="submitLeave"
     />
 
     <SubstituteDialog
