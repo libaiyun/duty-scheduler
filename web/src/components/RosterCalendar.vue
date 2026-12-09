@@ -5,12 +5,19 @@ import { computed } from 'vue'
 import type { RosterItem } from '@/api/types'
 import RosterCell from './RosterCell.vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   month: string            // 'YYYY-MM' format
   items: RosterItem[]      // ALL items for the visible 6-week window
   myId: number
   highlightedKeys: Set<string>
-}>()
+  leaveMode?: boolean
+  leaveSelectedIds?: Set<number>
+  leaveDisabled?: Map<number, string>
+}>(), {
+  leaveMode: false,
+  leaveSelectedIds: () => new Set<number>(),
+  leaveDisabled: () => new Map<number, string>(),
+})
 
 const emit = defineEmits<{
   (e: 'shift-click', payload: { items: RosterItem[]; shiftDefId: number; dutyDate: string; originalEvent?: MouseEvent }): void
@@ -57,6 +64,9 @@ function onShiftClick(day: dayjs.Dayjs, group: { items: RosterItem[]; shiftDefId
         :my-id="myId"
         :month-start="monthStart"
         :highlighted-keys="highlightedKeys"
+        :leave-mode="leaveMode"
+        :leave-selected-ids="leaveSelectedIds"
+        :leave-disabled="leaveDisabled"
         @shift-click="(g) => onShiftClick(day, g)"
       />
     </template>
