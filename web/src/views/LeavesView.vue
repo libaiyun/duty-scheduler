@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 
 import { api } from '@/api/endpoints'
 import type { LeaveOption, LeaveOut, LeavePick } from '@/api/types'
@@ -49,15 +50,20 @@ async function fetchLeaveOptions(from: string, to: string) {
 }
 
 async function openDialog() {
-  const from = new Date()
-  const to = new Date()
-  to.setDate(to.getDate() + 90)
-  const fmt = (d: Date) => d.toISOString().slice(0, 10)
-  leaveRangeFrom.value = fmt(from)
-  leaveRangeTo.value = fmt(to)
+  leaveRangeFrom.value = dayjs().format('YYYY-MM-DD')
+  leaveRangeTo.value = dayjs().add(90, 'day').format('YYYY-MM-DD')
   dialogVisible.value = true
   await fetchLeaveOptions(leaveRangeFrom.value, leaveRangeTo.value)
 }
+
+watch(dialogVisible, (v) => {
+  if (!v) {
+    leaveReqSeq++
+    leaveSelected.value = []
+    leaveAvailable.value = []
+    leaveSkipped.value = []
+  }
+})
 
 function toggleLeavePick(pick: LeavePick) {
   const idx = leaveSelected.value.findIndex(p => p.duty_shift_id === pick.duty_shift_id)
