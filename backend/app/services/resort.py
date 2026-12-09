@@ -46,11 +46,13 @@ async def resort_roster(db: AsyncSession, room_id: int, start: date, days: int =
     if force_version_id is not None:
         forced_version = await db.get(CycleTemplateVersion, force_version_id)
 
-    for offset in range(days):
-        d = start + timedelta(days=offset)
+    for i in range(days):
+        d = start + timedelta(days=i)
         version = forced_version if forced_version is not None else await active_version_for(db, room_id, d)
         if version is None:
             continue
+        # 序列相位按版本生效日计算，避免每次发布都从发布日重新起循环
+        offset = (d - version.effective_from).days
         shift_map = await _shift_sequence_map(db, version)
 
         existing = (await db.execute(
