@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends
-from sqlalchemy import select
+from sqlalchemy import delete as sa_delete, select, update as sa_update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -8,7 +8,7 @@ from app.core.errors import AppError, forbidden, not_found
 from app.core.security import hash_password
 from app.core.scope import ensure_room_access, resolve_room
 from app.db.session import get_session
-from app.models import Person
+from app.models import CycleTemplate, CycleTemplateSlot, CycleTemplateVersion, DutyShift, Person
 from app.models.enums import PersonStatus, Role
 from app.schemas.person import PersonCreateIn, PersonOut, PersonUpdateIn
 from app.services.person_username import generate_unique_username
@@ -176,9 +176,22 @@ async def delete_person(person_id: int, db: AsyncSession = Depends(get_session),
         raise forbidden("不能删除自己")
     if p.role == Role.admin:
         raise forbidden("系统管理员账号不能被删除")
+    has_shift = (await db.execute(
+        select(DutyShift.id).where(
+            (DutyShift.original_person_id == person_id) | (DutyShift.actual_person_id == person_id)
+        ).limit(1)
+    )).scalar_one_or_none()
+    if has_shift is not None:
+        raise AppError("person_in_use", "该人员存在排班记录（含历史），无法删除，请改用停用", 409)
+
+    # 无排班记录的人员：清理模板配置中的引用后再删除，历史模板版本本身保留
+    await db.execute(sa_delete(CycleTemplateSlot).where(CycleTemplateSlot.person_id == person_id))
+    await db.execute(sa_update(CycleTemplate).where(CycleTemplate.created_by == person_id).values(created_by=None))
+    await db.execute(sa_update(CycleTemplateVersion).where(CycleTemplateVersion.created_by == person_id).values(created_by=None))
+
     await db.delete(p)
     try:
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise AppError("person_in_use", "该人员存在排班或业务记录，无法删除，请改用停用", 409)
+        raise AppError("person_in_use", "该人员存在日志、消息等业务记录，无法删除，请改用停用", 409)
