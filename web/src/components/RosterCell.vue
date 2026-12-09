@@ -4,20 +4,13 @@ import { computed } from 'vue'
 
 import type { RosterItem } from '@/api/types'
 
-const props = withDefaults(defineProps<{
+const props = defineProps<{
   day: dayjs.Dayjs
   items: RosterItem[]
   myId: number
   monthStart: dayjs.Dayjs
   highlightedKeys: Set<string>
-  leaveMode?: boolean
-  leaveSelectedIds?: Set<number>
-  leaveDisabled?: Map<number, string>
-}>(), {
-  leaveMode: false,
-  leaveSelectedIds: () => new Set<number>(),
-  leaveDisabled: () => new Map<number, string>(),
-})
+}>()
 
 const emit = defineEmits<{
   (e: 'shift-click', group: { items: RosterItem[]; shiftDefId: number; originalEvent?: MouseEvent }): void
@@ -47,32 +40,10 @@ function hasMe(group: RosterItem[]): boolean {
   return group.some((p) => p.actual_person_id === props.myId)
 }
 
-/** 该 group 中属于本人原值班的条目 */
-function myItemsOf(group: RosterItem[]): RosterItem[] {
-  return group.filter((p) => p.original_person_id === props.myId)
-}
-
-/** 该 group 是否已加入请假清单 */
-function isLeaveSelected(group: RosterItem[]): boolean {
-  if (!props.leaveMode) return false
-  return myItemsOf(group).some((p) => props.leaveSelectedIds.has(p.id))
-}
-
-/** 该 group 中本人班次是否全部不可请，返回原因 */
-function leaveDisabledReason(group: RosterItem[]): string {
-  if (!props.leaveMode) return ''
-  const mine = myItemsOf(group)
-  if (!mine.length) return ''
-  const disabled = mine.filter((p) => props.leaveDisabled.has(p.id))
-  if (disabled.length !== mine.length) return ''
-  return props.leaveDisabled.get(disabled[0].id) ?? ''
-}
-
-/** chip 的 tooltip：请假模式下追加不可请原因 */
+/** chip 的 tooltip：班次名 + 时间 */
 function chipTitle(group: RosterItem[]): string {
   const time = `${group[0].shift_name} ${group[0].start_time}-${group[0].end_time <= group[0].start_time ? '次日' : ''}${group[0].end_time}`
-  const reason = leaveDisabledReason(group)
-  return reason ? `${time}（${reason}）` : time
+  return time
 }
 
 /** 状态角标 */
@@ -115,8 +86,6 @@ function onChipClick(group: RosterItem[], e?: MouseEvent): void {
          class="chip" :class="{
            mine: hasMe(group),
            highlighted: highlightedKeys.has(day.format('YYYY-MM-DD') + '-' + group[0].shift_def_id),
-           'leave-selected': isLeaveSelected(group),
-           'leave-disabled': !!leaveDisabledReason(group),
          }"
          :style="chipStyle(group)"
          :title="chipTitle(group)"
@@ -209,22 +178,6 @@ function onChipClick(group: RosterItem[], e?: MouseEvent): void {
   outline-offset: 1px;
   box-shadow: 0 0 0 2px rgba(230, 162, 60, 0.25);
   animation: pulse-hl 1.4s ease-in-out infinite;
-}
-
-.chip.leave-selected {
-  outline: 2px solid #e6a23c;
-  outline-offset: 1px;
-  box-shadow: 0 0 0 2px rgba(230, 162, 60, 0.25);
-}
-
-.chip.leave-disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.chip.leave-disabled:hover {
-  transform: none;
-  box-shadow: none;
 }
 
 @keyframes pulse-hl {
