@@ -1,28 +1,17 @@
 <script setup lang="ts">
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
-import { onMounted, ref, watch } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { api } from '@/api/endpoints'
-import type { LeaveOption, LeaveOut, LeavePick } from '@/api/types'
-import LeaveDrawer from '@/components/LeaveDrawer.vue'
+import type { LeaveOut } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const router = useRouter()
 const rows = ref<LeaveOut[]>([])
-const dialogVisible = ref(false)
 const loading = ref(false)
-
-const leaveSelected = ref<LeavePick[]>([])
-const leaveAvailable = ref<LeaveOption[]>([])
-const leaveSkipped = ref<LeaveOption[]>([])
-const leaveOptionsLoading = ref(false)
-const leaveSubmitting = ref(false)
-const leaveRangeFrom = ref('')
-const leaveRangeTo = ref('')
-let leaveReqSeq = 0
 
 function goLeaveApply() {
   router.push({ name: 'leave-apply', query: { month: dayjs().format('YYYY-MM') } })
@@ -39,59 +28,6 @@ async function load(): Promise<void> {
     rows.value = await api.myLeaves()
   } finally {
     loading.value = false
-  }
-}
-
-async function fetchLeaveOptions(from: string, to: string) {
-  const seq = ++leaveReqSeq
-  leaveOptionsLoading.value = true
-  try {
-    const res = await api.leaveOptions(from, to)
-    if (seq !== leaveReqSeq) return
-    leaveAvailable.value = res.available
-    leaveSkipped.value = res.skipped
-  } finally {
-    if (seq === leaveReqSeq) leaveOptionsLoading.value = false
-  }
-}
-
-async function openDialog() {
-  leaveRangeFrom.value = dayjs().format('YYYY-MM-DD')
-  leaveRangeTo.value = dayjs().add(90, 'day').format('YYYY-MM-DD')
-  dialogVisible.value = true
-  await fetchLeaveOptions(leaveRangeFrom.value, leaveRangeTo.value)
-}
-
-watch(dialogVisible, (v) => {
-  if (!v) {
-    leaveReqSeq++
-    leaveSelected.value = []
-    leaveAvailable.value = []
-    leaveSkipped.value = []
-  }
-})
-
-function toggleLeavePick(pick: LeavePick) {
-  const idx = leaveSelected.value.findIndex(p => p.duty_shift_id === pick.duty_shift_id)
-  if (idx >= 0) leaveSelected.value.splice(idx, 1)
-  else leaveSelected.value.push(pick)
-}
-
-async function submitLeave(payload: { leaveType: string; reason: string }) {
-  if (!leaveSelected.value.length || leaveSubmitting.value) return
-  leaveSubmitting.value = true
-  try {
-    await api.createLeave({
-      leave_type: payload.leaveType,
-      reason: payload.reason || payload.leaveType,
-      shift_ids: leaveSelected.value.map(p => p.duty_shift_id),
-    })
-    ElMessage.success('请假已提交，等待顶班')
-    dialogVisible.value = false
-    leaveSelected.value = []
-    await load()
-  } finally {
-    leaveSubmitting.value = false
   }
 }
 
@@ -138,19 +74,5 @@ onMounted(load)
         </template>
       </el-table-column>
     </el-table>
-
-    <LeaveDrawer
-      v-model:visible="dialogVisible"
-      :selected="leaveSelected"
-      :available="leaveAvailable"
-      :skipped="leaveSkipped"
-      :loading="leaveOptionsLoading"
-      :submitting="leaveSubmitting"
-      :range-from="leaveRangeFrom"
-      :range-to="leaveRangeTo"
-      @toggle="toggleLeavePick"
-      @query="(range) => fetchLeaveOptions(range.from, range.to)"
-      @submit="submitLeave"
-    />
   </div>
 </template>
