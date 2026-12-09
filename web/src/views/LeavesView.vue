@@ -1,26 +1,30 @@
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 
 import { api } from '@/api/endpoints'
-import type { LeaveOut, RosterItem } from '@/api/types'
-import LeaveDialog from '@/components/LeaveDialog.vue'
+import type { LeaveOption, LeaveOut, LeavePick } from '@/api/types'
+import LeaveDrawer from '@/components/LeaveDrawer.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
 const rows = ref<LeaveOut[]>([])
 const dialogVisible = ref(false)
 const loading = ref(false)
-const myRoster = ref<RosterItem[]>([])
+
+const leaveSelected = ref<LeavePick[]>([])
+const leaveAvailable = ref<LeaveOption[]>([])
+const leaveSkipped = ref<LeaveOption[]>([])
+const leaveOptionsLoading = ref(false)
+const leaveSubmitting = ref(false)
+const leaveRangeFrom = ref('')
+const leaveRangeTo = ref('')
+let leaveReqSeq = 0
 
 const statusLabel: Record<string, string> = {
   pending: '待审批', awaiting_coverage: '待顶班', approved: '已生效',
   rejected: '已驳回', withdrawn: '已撤回', voided: '已作废',
 }
-
-const candidateItems = computed(() =>
-  myRoster.value.filter(i => i.actual_person_id === auth.user?.id),
-)
 
 async function load(): Promise<void> {
   loading.value = true
@@ -31,19 +35,52 @@ async function load(): Promise<void> {
   }
 }
 
-async function loadRoster(): Promise<void> {
+async function fetchLeaveOptions(from: string, to: string) {
+  const seq = ++leaveReqSeq
+  leaveOptionsLoading.value = true
+  try {
+    const res = await api.leaveOptions(from, to)
+    if (seq !== leaveReqSeq) return
+    leaveAvailable.value = res.available
+    leaveSkipped.value = res.skipped
+  } finally {
+    if (seq === leaveReqSeq) leaveOptionsLoading.value = false
+  }
+}
+
+async function openDialog() {
   const from = new Date()
   const to = new Date()
   to.setDate(to.getDate() + 90)
   const fmt = (d: Date) => d.toISOString().slice(0, 10)
-  try {
-    myRoster.value = await api.roster(fmt(from), fmt(to))
-  } catch { /* ignore */ }
+  leaveRangeFrom.value = fmt(from)
+  leaveRangeTo.value = fmt(to)
+  dialogVisible.value = true
+  await fetchLeaveOptions(leaveRangeFrom.value, leaveRangeTo.value)
 }
 
-async function openDialog() {
-  await loadRoster()
-  dialogVisible.value = true
+function toggleLeavePick(pick: LeavePick) {
+  const idx = leaveSelected.value.findIndex(p => p.duty_shift_id === pick.duty_shift_id)
+  if (idx >= 0) leaveSelected.value.splice(idx, 1)
+  else leaveSelected.value.push(pick)
+}
+
+async function submitLeave(payload: { leaveType: string; reason: string }) {
+  if (!leaveSelected.value.length || leaveSubmitting.value) return
+  leaveSubmitting.value = true
+  try {
+    await api.createLeave({
+      leave_type: payload.leaveType,
+      reason: payload.reason || payload.leaveType,
+      shift_ids: leaveSelected.value.map(p => p.duty_shift_id),
+    })
+    ElMessage.success('请假已提交，等待顶班')
+    dialogVisible.value = false
+    leaveSelected.value = []
+    await load()
+  } finally {
+    leaveSubmitting.value = false
+  }
 }
 
 async function withdraw(row: LeaveOut): Promise<void> {
@@ -90,11 +127,18 @@ onMounted(load)
       </el-table-column>
     </el-table>
 
-    <LeaveDialog
+    <LeaveDrawer
       v-model:visible="dialogVisible"
-      :preselected="[]"
-      :candidate-items="candidateItems"
-      @submitted="load"
+      :selected="leaveSelected"
+      :available="leaveAvailable"
+      :skipped="leaveSkipped"
+      :loading="leaveOptionsLoading"
+      :submitting="leaveSubmitting"
+      :range-from="leaveRangeFrom"
+      :range-to="leaveRangeTo"
+      @toggle="toggleLeavePick"
+      @query="(range) => fetchLeaveOptions(range.from, range.to)"
+      @submit="submitLeave"
     />
   </div>
 </template>
