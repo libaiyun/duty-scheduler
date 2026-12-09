@@ -1,6 +1,7 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +14,7 @@ from app.models.enums import DutyStatus, Role
 from app.schemas.roster import ConflictResolveIn, RosterItemOut
 from app.services.resort import resort_roster
 from app.services.roster import expand_roster
+from app.services.roster_export import XLSX_MEDIA_TYPE, build_roster_workbook
 
 router = APIRouter(prefix="/roster", tags=["roster"])
 
@@ -61,6 +63,33 @@ async def get_roster(
         })
         for ds in rows
     ]
+
+
+@router.get("/export")
+async def export_roster(
+    month: str = Query(),
+    room_id: int | None = None,
+    db: AsyncSession = Depends(get_session),
+    actor: Person = Depends(get_current_person),
+):
+    try:
+        month_start = datetime.strptime(month, "%Y-%m").date()
+    except ValueError:
+        raise AppError("bad_month", "月份格式应为 YYYY-MM", 400)
+    rid = resolve_room(actor, room_id)
+    if rid is None:
+        raise AppError("room_required", "需指定机房", 400)
+    content, filename = await build_roster_workbook(db, rid, month_start)
+    return Response(
+        content=content,
+        media_type=XLSX_MEDIA_TYPE,
+        headers={
+            "Content-Disposition": (
+                f"attachment; filename=\"roster.xlsx\"; "
+                f"filename*=UTF-8''{quote(filename)}"
+            )
+        },
+    )
 
 
 @router.post("/extend")
