@@ -258,7 +258,7 @@ onMounted(async () => {
             end-placeholder="结束日期"
             size="small"
             class="range-picker"
-            style="width: 100%"
+            style="width: 100%; box-sizing: border-box"
           />
           <el-button
             class="range-btn"
