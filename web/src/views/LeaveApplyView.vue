@@ -425,6 +425,16 @@ onMounted(async () => {
 
 .range-picker {
   width: 100%;
+  max-width: 100%;
+}
+
+.range-picker :deep(.el-range-input) {
+  min-width: 0;
+}
+
+.range-picker :deep(.el-range-separator) {
+  flex-shrink: 0;
+  padding: 0 4px;
 }
 
 .range-btn {
