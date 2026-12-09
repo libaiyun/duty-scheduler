@@ -390,6 +390,7 @@ onBeforeUnmount(() => {
       :visible="popoverVisible"
       :items="popoverGroup"
       :my-id="myId"
+      :can-request-leave="auth.isOperator"
       :style="popoverStyle"
       @action="onPopoverAction"
       @close="popoverVisible = false"

@@ -40,6 +40,7 @@ export const useAuthStore = defineStore('auth', () => {
   const isLoggedIn = computed(() => user.value !== null)
   const isDirector = computed(() => user.value?.role === 'director')
   const isAdmin = computed(() => user.value?.role === 'admin')
+  const isOperator = computed(() => user.value?.role === 'operator')
   const canManage = computed(() => isDirector.value || isAdmin.value)
 
   async function login(username: string, password: string): Promise<void> {
@@ -55,5 +56,5 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
   }
 
-  return { user, isLoggedIn, isDirector, isAdmin, canManage, login, logout }
+  return { user, isLoggedIn, isDirector, isAdmin, isOperator, canManage, login, logout }
 })

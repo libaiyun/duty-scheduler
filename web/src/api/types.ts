@@ -118,6 +118,14 @@ export interface LeaveOption {
   reason: string | null
 }
 
+export interface LeavePick {
+  duty_shift_id: number
+  duty_date: string
+  shift_name: string
+  start_time: string
+  end_time: string
+}
+
 export interface LeaveOut {
   id: number
   person_id: number

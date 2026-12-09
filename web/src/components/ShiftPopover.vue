@@ -14,6 +14,7 @@ const props = defineProps<{
   visible: boolean
   items: RosterItem[]
   myId: number
+  canRequestLeave: boolean
   style?: Record<string, string>
 }>()
 
@@ -31,6 +32,11 @@ const formattedDate = computed(() => {
 
 const amInvolved = computed(() =>
   props.items.some((item) => item.actual_person_id === props.myId),
+)
+
+/** 请假只能作用于本人的原值班班次 */
+const hasMyLeaveSlot = computed(() =>
+  props.items.some((item) => item.original_person_id === props.myId),
 )
 
 const markLabel: Record<string, string> = {
@@ -52,6 +58,8 @@ const actions = computed(() => {
   ]
   if (amInvolved.value) {
     list.push({ kind: 'substitute', label: '找人代班', icon: '↗' })
+  }
+  if (props.canRequestLeave && hasMyLeaveSlot.value) {
     list.push({ kind: 'leave', label: '请假', icon: '💼' })
   }
   list.push({ kind: 'log', label: '值班日志', icon: '✍️' })
