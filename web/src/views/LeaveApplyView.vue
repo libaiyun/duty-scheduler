@@ -258,6 +258,7 @@ onMounted(async () => {
             end-placeholder="结束日期"
             size="small"
             class="range-picker"
+            style="width: 100%"
           />
           <el-button
             class="range-btn"
@@ -424,8 +425,11 @@ onMounted(async () => {
 }
 
 .range-picker {
+  --el-date-editor-width: 100%;
+  --el-date-editor-daterange-width: 100%;
   width: 100%;
   max-width: 100%;
+  box-sizing: border-box;
 }
 
 .range-picker :deep(.el-range-input) {
