@@ -2,6 +2,7 @@
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
 import { onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 
 import { api } from '@/api/endpoints'
 import type { LeaveOption, LeaveOut, LeavePick } from '@/api/types'
@@ -9,6 +10,7 @@ import LeaveDrawer from '@/components/LeaveDrawer.vue'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
+const router = useRouter()
 const rows = ref<LeaveOut[]>([])
 const dialogVisible = ref(false)
 const loading = ref(false)
@@ -21,6 +23,10 @@ const leaveSubmitting = ref(false)
 const leaveRangeFrom = ref('')
 const leaveRangeTo = ref('')
 let leaveReqSeq = 0
+
+function goLeaveApply() {
+  router.push({ name: 'leave-apply', query: { month: dayjs().format('YYYY-MM') } })
+}
 
 const statusLabel: Record<string, string> = {
   pending: '待审批', awaiting_coverage: '待顶班', approved: '已生效',
@@ -106,7 +112,7 @@ onMounted(load)
   <div class="page" v-loading="loading">
     <div class="page-title">
       <h3>我的请假</h3>
-      <el-button v-if="auth.user?.role === 'operator'" type="primary" @click="openDialog">发起请假</el-button>
+      <el-button v-if="auth.user?.role === 'operator'" type="primary" @click="goLeaveApply">发起请假</el-button>
     </div>
     <el-table :data="rows">
       <el-table-column prop="date_from" label="开始" width="110" />

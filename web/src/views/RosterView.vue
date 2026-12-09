@@ -2,6 +2,7 @@
 import dayjs from 'dayjs'
 import { ElMessage } from 'element-plus'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 
 import { api } from '@/api/endpoints'
 import type { LeaveOption, LeavePick, PersonOut, RosterItem } from '@/api/types'
@@ -16,6 +17,7 @@ import { useAuthStore } from '@/stores/auth'
 // ============== AUTH ==============
 const auth = useAuthStore()
 const myId = computed(() => auth.user?.id ?? 0)
+const router = useRouter()
 
 // ============== BASIC STATE ==============
 const month = ref(dayjs().format('YYYY-MM'))
@@ -242,6 +244,19 @@ function gotoMonth(dir: number) {
 }
 function gotoToday() { month.value = dayjs().format('YYYY-MM') }
 
+/** 跳转独立请假页；气泡入口额外带本人原值班班次作为预选 */
+function goLeaveApply(preselect: RosterItem[] = []) {
+  const ids = preselect
+    .filter((it) => it.original_person_id === myId.value)
+    .map((it) => it.id)
+  router.push({
+    name: 'leave-apply',
+    query: ids.length
+      ? { month: month.value, shift: ids.join(',') }
+      : { month: month.value },
+  })
+}
+
 // ============== RESET ==============
 function resetPairMode() {
   pairMode.value = null
@@ -368,7 +383,7 @@ function onPopoverAction(action: ShiftAction) {
       loadPersons()
       break
     case 'leave':
-      openLeaveDrawer(popoverGroup.value)
+      goLeaveApply(popoverGroup.value)
       break
     case 'log':
       ElMessage.info('值班日志入口')
@@ -472,7 +487,7 @@ onBeforeUnmount(() => {
           type="danger"
           plain
           :disabled="pairMode !== null"
-          @click="openLeaveDrawer()"
+          @click="goLeaveApply()"
         >
           📝 发起请假
         </el-button>
