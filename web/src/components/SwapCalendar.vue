@@ -12,6 +12,8 @@ const props = defineProps<{
   theirIds: Set<number>
   /** 只渲染这些班次；null 表示不过滤 */
   scopeIds: Set<number> | null
+  /** 只读态：置灰并禁止点选（提交成功后使用） */
+  readonly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -66,7 +68,7 @@ function timeText(item: RosterItem): string {
 </script>
 
 <template>
-  <div class="calendar">
+  <div class="calendar" :class="{ readonly: readonly }">
     <div
       v-for="(w, idx) in ['一', '二', '三', '四', '五', '六', '日']"
       :key="w"
@@ -117,6 +119,9 @@ function timeText(item: RosterItem): string {
   gap: 4px;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
 }
+.calendar.readonly { opacity: 0.55; filter: grayscale(0.3); }
+.calendar.readonly .chip { pointer-events: none; cursor: default; }
+.calendar.readonly .chip:hover { box-shadow: none; }
 .weekday {
   text-align: center;
   color: #909399;
