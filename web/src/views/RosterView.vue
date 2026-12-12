@@ -146,6 +146,19 @@ function goLeaveApply(preselect: RosterItem[] = []) {
   })
 }
 
+/** 跳转独立换班页；气泡入口额外带本人原值班班次作为预选 */
+function goSwapApply(preselect: RosterItem[] = []) {
+  const ids = preselect
+    .filter((it) => it.original_person_id === myId.value)
+    .map((it) => it.id)
+  router.push({
+    name: 'swap-apply',
+    query: ids.length
+      ? { month: month.value, shift: ids.join(',') }
+      : { month: month.value },
+  })
+}
+
 // ============== RESET ==============
 function resetPairMode() {
   pairMode.value = null
@@ -237,12 +250,9 @@ function startBatchSwap(): void {
 // ============== POPOVER ACTION ==============
 function onPopoverAction(action: ShiftAction) {
   popoverVisible.value = false
-  const first = popoverGroup.value[0]
   switch (action.kind) {
     case 'swap':
-      pairMode.value = 'swap'
-      swapA.value = first
-      ElMessage.info('已选 A 班次，请点 B 班次完成配对')
+      goSwapApply(popoverGroup.value)
       break
     case 'substitute':
       subGroup.value = popoverGroup.value
@@ -382,8 +392,8 @@ onBeforeUnmount(() => {
         >
           📝 发起请假
         </el-button>
-        <el-button size="small" type="primary" plain :disabled="pairMode !== null" @click="startBatchSwap">
-          🔄 批量换班
+        <el-button size="small" type="primary" plain @click="goSwapApply()">
+          🔄 发起换班
         </el-button>
         <el-button v-if="auth.isDirector" size="small" type="success" @click="extendRoster">
           ↻ 续展 90 天
