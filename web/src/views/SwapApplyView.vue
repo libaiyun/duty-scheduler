@@ -1,16 +1,18 @@
 <script setup lang="ts">
+import type { AxiosError } from 'axios'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, type Ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { api } from '@/api/endpoints'
 import type { PersonOut, RosterItem } from '@/api/types'
 import SwapCalendar from '@/components/SwapCalendar.vue'
+import SwapResultCard from '@/components/SwapResultCard.vue'
 import { useAuthStore } from '@/stores/auth'
 
 type Step = 'mine' | 'theirs' | 'confirm'
-interface Pair { mine: RosterItem; their: RosterItem }
+interface ApiErrorDetail { detail?: { code?: string } }
 
 const route = useRoute()
 const router = useRouter()
@@ -39,11 +41,12 @@ const monthModel = computed({
 const items = ref<RosterItem[]>([])
 const step = ref<Step>('mine')
 const mine = ref<RosterItem[]>([])
+const theirs = ref<RosterItem[]>([])
 const targetId = ref<number | null>(null)
-const pairs = ref<Pair[]>([])
 const persons = ref<{ id: number; name: string }[]>([])
 const loading = ref(false)
 const submitting = ref(false)
+const submitted = ref(false)
 
 const preselectIds = (typeof route.query.shift === 'string' ? route.query.shift : '')
   .split(',')
@@ -52,7 +55,7 @@ const preselectIds = (typeof route.query.shift === 'string' ? route.query.shift 
 let loadSeq = 0
 let preselectApplied = false
 
-// ============== 班次可用性（前端置灰，后端兜底） ==============
+// ============== 班次可用性（与后端 _valid_shift 对齐） ==============
 function isAvailable(item: RosterItem): boolean {
   if (item.status !== 'scheduled') return false
   if (item.leave_request_id || item.coverage_id) return false
@@ -73,42 +76,91 @@ function disableReason(item: RosterItem): string {
   return '该班次已结束或不可换'
 }
 
-// ============== 派生数据 ==============
-const mineIds = computed(() => new Set(mine.value.map((m) => m.id)))
-const theirIds = computed(() => new Set(pairs.value.map((p) => p.their.id)))
-const matchedMineIds = computed(() => new Set(pairs.value.map((p) => p.mine.id)))
-const unmatchedMine = computed(() => mine.value.filter((m) => !matchedMineIds.value.has(m.id)))
-const mineSorted = computed(() =>
-  [...mine.value].sort((a, b) => (a.duty_date + a.start_time).localeCompare(b.duty_date + b.start_time)),
+// ============== 选择与派生 ==============
+function sortKey(i: RosterItem): string {
+  return i.duty_date + i.start_time
+}
+function toggle(list: Ref<RosterItem[]>, item: RosterItem): void {
+  const idx = list.value.findIndex((x) => x.id === item.id)
+  if (idx >= 0) list.value.splice(idx, 1)
+  else list.value.push(item)
+}
+
+const mineSorted = computed(() => [...mine.value].sort((a, b) => sortKey(a).localeCompare(sortKey(b))))
+const theirsSorted = computed(() => [...theirs.value].sort((a, b) => sortKey(a).localeCompare(sortKey(b))))
+const mineIds = computed(() => new Set(mine.value.map((i) => i.id)))
+const theirIds = computed(() => new Set(theirs.value.map((i) => i.id)))
+
+const availables = computed(() => items.value.filter(isAvailable))
+const myAvailIds = computed(
+  () => new Set(availables.value.filter((i) => i.original_person_id === myId.value).map((i) => i.id)),
 )
-const disabledIds = computed(() => {
-  const s = new Set<number>()
-  for (const it of items.value) if (!isAvailable(it)) s.add(it.id)
+const otherAvailIds = computed(
+  () => new Set(availables.value.filter((i) => i.original_person_id !== myId.value).map((i) => i.id)),
+)
+const targetAvailIds = computed(
+  () => new Set(availables.value.filter((i) => i.original_person_id === targetId.value).map((i) => i.id)),
+)
+
+const scopeIds = computed<Set<number> | null>(() => {
+  if (step.value === 'mine') return myAvailIds.value
+  if (step.value === 'theirs') {
+    const s = new Set(targetId.value === null ? otherAvailIds.value : targetAvailIds.value)
+    for (const id of mineIds.value) s.add(id)
+    return s
+  }
+  const s = new Set(mineIds.value)
+  for (const id of theirIds.value) s.add(id)
   return s
 })
-const allPaired = computed(
-  () => mine.value.length > 0 && unmatchedMine.value.length === 0 && targetId.value !== null,
-)
+
+const countMatched = computed(() => mine.value.length > 0 && theirs.value.length === mine.value.length)
+const remainingNeed = computed(() => Math.max(0, mine.value.length - theirs.value.length))
+const exceeded = computed(() => theirs.value.length > mine.value.length)
 const targetName = computed(
-  () =>
-    persons.value.find((p) => p.id === targetId.value)?.name
-    ?? pairs.value[0]?.their.person_name
-    ?? '',
+  () => persons.value.find((p) => p.id === targetId.value)?.name ?? theirs.value[0]?.person_name ?? '对方',
 )
 const activeStep = computed(() => (step.value === 'mine' ? 0 : step.value === 'theirs' ? 1 : 2))
 
-function pairOfMine(mineId: number): Pair | undefined {
-  return pairs.value.find((p) => p.mine.id === mineId)
+// ============== 同日双班风险（仅已加载月份） ==============
+function dupDateLabels(dates: string[], make: (label: string) => string): string[] {
+  const count = new Map<string, number>()
+  for (const d of dates) count.set(d, (count.get(d) ?? 0) + 1)
+  return [...count.entries()]
+    .filter(([, n]) => n > 1)
+    .map(([d]) => make(dayjs(d).format('MM-DD')))
 }
+const sameDayWarnings = computed<string[]>(() => {
+  if (targetId.value === null) return []
+  const myKeep = items.value.filter(
+    (i) => i.original_person_id === myId.value && !mineIds.value.has(i.id),
+  )
+  const hisKeep = items.value.filter(
+    (i) => i.original_person_id === targetId.value && !theirIds.value.has(i.id),
+  )
+  return [
+    ...dupDateLabels(
+      [...myKeep.map((i) => i.duty_date), ...theirs.value.map((i) => i.duty_date)],
+      (d) => `你在 ${d} 当天将有两个班次`,
+    ),
+    ...dupDateLabels(
+      [...hisKeep.map((i) => i.duty_date), ...mine.value.map((i) => i.duty_date)],
+      (d) => `${targetName.value} 在 ${d} 当天将有两个班次`,
+    ),
+  ]
+})
 
 // ============== 数据加载 ==============
 async function loadPersons() {
   try {
     const list: PersonOut[] = await api.persons()
+    const scope = new Set<number>()
+    for (const i of availables.value) scope.add(i.original_person_id)
     persons.value = list
       .filter((p) => p.status === 'active' && p.id !== myId.value)
       .map((p) => ({ id: p.id, name: p.name }))
-  } catch { /* ignore */ }
+      .sort((a, b) => Number(scope.has(b.id)) - Number(scope.has(a.id)))
+  } catch { /* 下拉为空不影响主流程 */ }
 }
 
 async function loadMonth() {
@@ -160,7 +212,7 @@ function goBack() {
 
 // ============== 日历点选 ==============
 function onCalendarSelect(item: RosterItem) {
-  if (step.value === 'confirm') return
+  if (submitted.value || step.value === 'confirm') return
   if (!isAvailable(item)) {
     ElMessage.warning(disableReason(item))
     return
@@ -170,87 +222,45 @@ function onCalendarSelect(item: RosterItem) {
       ElMessage.warning('步骤①只能选择自己的班次')
       return
     }
-    const idx = mine.value.findIndex((m) => m.id === item.id)
-    if (idx >= 0) mine.value.splice(idx, 1)
-    else mine.value.push(item)
+    toggle(mine, item)
     return
   }
-  // step === 'theirs'
-  if (item.original_person_id === myId.value) {
-    ElMessage.warning('不能选择自己的班次作为对方')
-    return
-  }
+  if (item.original_person_id === myId.value) return
   if (targetId.value === null) {
     targetId.value = item.original_person_id
-  } else if (item.original_person_id !== targetId.value) {
-    ElMessage.warning(`对方人已锁定为 ${targetName.value}，只能选择其班次`)
+    theirs.value = [item]
     return
   }
-  const exist = pairs.value.findIndex((p) => p.their.id === item.id)
-  if (exist >= 0) {
-    pairs.value.splice(exist, 1)
-    if (pairs.value.length === 0) targetId.value = null
+  if (item.original_person_id !== targetId.value) {
+    ElMessage.warning(`已选定 ${targetName.value}，如需换人请用上方下拉`)
     return
   }
-  const next = unmatchedMine.value[0]
-  if (!next) {
-    ElMessage.warning('已全部配对，如需调整请先移除或改配')
-    return
-  }
-  pairs.value.push({ mine: next, their: item })
+  toggle(theirs, item)
 }
 
-// ============== 配对编辑 ==============
+// ============== 列表与对方人编辑 ==============
 function removeMine(m: RosterItem) {
-  const idx = mine.value.findIndex((x) => x.id === m.id)
-  if (idx >= 0) mine.value.splice(idx, 1)
-  pairs.value = pairs.value.filter((p) => p.mine.id !== m.id)
-  if (pairs.value.length === 0) targetId.value = null
+  mine.value = mine.value.filter((x) => x.id !== m.id)
 }
-function removePair(p: Pair) {
-  pairs.value = pairs.value.filter((x) => x.their.id !== p.their.id)
-  if (pairs.value.length === 0) targetId.value = null
+function removeTheir(t: RosterItem) {
+  theirs.value = theirs.value.filter((x) => x.id !== t.id)
 }
 function clearAll() {
   mine.value = []
-  pairs.value = []
+  theirs.value = []
   targetId.value = null
   step.value = 'mine'
-}
-
-/** 改配：把某对方班次改配给另一个我的班次（已被占用则互换） */
-function reassign(theirId: number, newMineId: number) {
-  const idx = pairs.value.findIndex((p) => p.their.id === theirId)
-  if (idx < 0) return
-  const cur = pairs.value[idx]
-  if (cur.mine.id === newMineId) return
-  const other = pairs.value.find((p) => p.mine.id === newMineId)
-  if (other) {
-    const tmp = other.mine
-    other.mine = cur.mine
-    cur.mine = tmp
-  } else {
-    const nm = mine.value.find((m) => m.id === newMineId)
-    if (nm) cur.mine = nm
-  }
 }
 
 function onTargetSelect(v: number | null | undefined) {
   onTargetChange(v ?? null)
 }
-function onReassignMine(mineId: number, v: number | null | undefined) {
-  const p = pairOfMine(mineId)
-  if (p && typeof v === 'number') reassign(p.their.id, v)
-}
-
 function onTargetChange(val: number | null) {
   if (val === targetId.value) return
-  if (pairs.value.length > 0) {
-    ElMessageBox.confirm('切换对方人将清空已配对的对方班次，是否继续？', '提示', {
-      type: 'warning',
-    })
+  if (theirs.value.length > 0) {
+    ElMessageBox.confirm('切换对方人将清空已选的他方班次，是否继续？', '提示', { type: 'warning' })
       .then(() => {
-        pairs.value = []
+        theirs.value = []
         targetId.value = val
       })
       .catch(() => { /* 保持不变 */ })
@@ -265,36 +275,41 @@ function goStep(s: Step) {
     ElMessage.warning('请先选择至少 1 个自己的班次')
     return
   }
-  if (s === 'confirm' && !allPaired.value) {
-    ElMessage.warning('请将所有班次配对完成')
+  if (s === 'confirm' && !countMatched.value) {
+    ElMessage.warning(`请选择与你的 ${mine.value.length} 个班次数量相同的对方班次`)
     return
   }
   step.value = s
 }
 
 async function onSubmit() {
-  if (!allPaired.value || targetId.value === null) return
+  if (submitted.value || submitting.value) return
+  if (targetId.value === null || !countMatched.value) return
+  const payload = mineSorted.value.map((m, i) => ({
+    initiator_shift_id: m.id,
+    target_shift_id: theirsSorted.value[i].id,
+  }))
   submitting.value = true
   try {
-    await api.createSwap(
-      targetId.value,
-      pairs.value.map((p) => ({
-        initiator_shift_id: p.mine.id,
-        target_shift_id: p.their.id,
-      })),
-    )
+    await api.createSwap(targetId.value, payload)
+    submitted.value = true
     ElMessage.success('换班申请已提交，等待对方确认')
-    goBack()
-  } catch {
-    /* 错误由拦截器提示，保留已选 */
+    router.replace({ name: 'roster' })
+  } catch (e) {
+    const err = e as AxiosError<ApiErrorDetail>
+    if (err.response?.status === 409 && err.response.data?.detail?.code === 'duplicate_swap') {
+      submitted.value = true
+      ElMessage.warning('该换班申请已提交，请到变更中心查看')
+      router.replace({ name: 'roster' })
+    }
+    /* 其他错误由 axios 拦截器提示，保留已选内容 */
   } finally {
     submitting.value = false
   }
 }
 
 onMounted(() => {
-  loadPersons()
-  loadMonth()
+  loadMonth().then(() => loadPersons())
 })
 </script>
 
@@ -327,75 +342,93 @@ onMounted(() => {
     </div>
 
     <div class="body">
-      <!-- 左：配对面板 -->
+      <!-- 左：操作面板 -->
       <div class="panel">
-        <div v-if="step === 'mine'" class="hint">点日历上你自己的班次，可多选（再点一次取消）</div>
-
-        <div v-else class="target-row">
-          <span class="target-label">对方人：</span>
-          <el-select
-            :model-value="targetId"
-            placeholder="选择对方人"
-            clearable
-            size="small"
-            style="width: 170px"
-            @update:model-value="onTargetSelect"
-          >
-            <el-option v-for="p in persons" :key="p.id" :label="p.name" :value="p.id" />
-          </el-select>
-          <span class="target-tip">（一次只能对一人）</span>
-        </div>
-
-        <div class="pair-list">
-          <div v-if="mineSorted.length === 0" class="empty">尚未选择班次</div>
-          <div v-for="m in mineSorted" :key="m.id" class="pair-row">
-            <el-select
-              v-if="step !== 'mine'"
-              :model-value="m.id"
-              size="small"
-              class="mine-sel"
-              :disabled="step !== 'theirs'"
-              @update:model-value="onReassignMine(m.id, $event)"
-            >
-              <el-option v-for="mm in mine" :key="mm.id" :label="`我·${label(mm)}`" :value="mm.id" />
-            </el-select>
-            <span v-else class="mine-label">我·{{ label(m) }}</span>
-
-            <span class="arrow">⇄</span>
-
-            <template v-if="pairOfMine(m.id)">
-              <span class="their-label">{{ pairOfMine(m.id)!.their.person_name }}·{{ label(pairOfMine(m.id)!.their) }}</span>
-              <el-button
-                v-if="step !== 'confirm'"
-                text
-                size="small"
-                class="x"
-                @click="removePair(pairOfMine(m.id)!)"
-              >×</el-button>
-            </template>
-            <span v-else class="pending">待配对</span>
-
-            <el-button v-if="step === 'mine'" text size="small" class="x" @click="removeMine(m)">×</el-button>
+        <!-- ① 选我的 -->
+        <template v-if="step === 'mine'">
+          <div class="hint">点日历上你自己的班次，可多选（再点一次取消）</div>
+          <div class="list">
+            <div v-if="mineSorted.length === 0" class="empty">尚未选择班次</div>
+            <div v-for="m in mineSorted" :key="m.id" class="row">
+              <span class="tag mine-tag">{{ label(m) }}</span>
+              <el-button text size="small" class="x" @click="removeMine(m)">×</el-button>
+            </div>
           </div>
-        </div>
+        </template>
+
+        <!-- ② 选他的 -->
+        <template v-else-if="step === 'theirs'">
+          <div class="target-row">
+            <span class="target-label">对方人：</span>
+            <el-select
+              :model-value="targetId"
+              placeholder="选择对方人"
+              clearable
+              size="small"
+              style="width: 150px"
+              @update:model-value="onTargetSelect"
+            >
+              <el-option v-for="p in persons" :key="p.id" :label="p.name" :value="p.id" />
+            </el-select>
+          </div>
+          <div class="count-line" :class="{ bad: theirs.length > 0 && !countMatched }">
+            他的 {{ theirs.length }} / 你的 {{ mine.length }}
+          </div>
+          <div class="list">
+            <div class="group-title">我的（{{ mine.length }}）</div>
+            <div v-if="mineSorted.length === 0" class="empty">尚未选择班次</div>
+            <div v-for="m in mineSorted" :key="m.id" class="row">
+              <span class="tag mine-tag">{{ label(m) }}</span>
+              <el-button text size="small" class="x" @click="removeMine(m)">×</el-button>
+            </div>
+
+            <div class="group-title">他的（{{ theirs.length }}）</div>
+            <div v-if="theirsSorted.length === 0" class="empty">点日历上他的班次</div>
+            <div v-for="t in theirsSorted" :key="t.id" class="row">
+              <span class="tag theirs-tag">{{ t.person_name }}·{{ label(t) }}</span>
+              <el-button text size="small" class="x" @click="removeTheir(t)">×</el-button>
+            </div>
+          </div>
+          <div v-if="remainingNeed > 0" class="need">还需再选 {{ remainingNeed }} 个</div>
+          <div v-else-if="exceeded" class="need bad">
+            已超过你的 {{ mine.length }} 个，请取消多余的
+          </div>
+        </template>
+
+        <!-- ③ 确认 -->
+        <template v-else>
+          <SwapResultCard
+            :mine="mineSorted"
+            :theirs="theirsSorted"
+            :target-name="targetName"
+            :warnings="sameDayWarnings"
+          />
+        </template>
 
         <div class="panel-foot">
           <span class="count">
             <template v-if="step === 'mine'">已选 {{ mine.length }} 个</template>
-            <template v-else>已配对 {{ pairs.length }} / {{ mine.length }}</template>
+            <template v-else-if="step === 'theirs'">已选 {{ theirs.length }} / {{ mine.length }}</template>
+            <template v-else>互换 {{ mine.length }} 个班次</template>
           </span>
           <div class="foot-actions">
-            <el-button v-if="mine.length > 0" text size="small" @click="clearAll">清空</el-button>
+            <el-button v-if="mine.length > 0 && step === 'mine'" text size="small" @click="clearAll">清空</el-button>
             <template v-if="step === 'mine'">
-              <el-button type="primary" size="small" :disabled="mine.length === 0" @click="goStep('theirs')">下一步 →</el-button>
+              <el-button type="primary" size="small" :disabled="mine.length === 0" @click="goStep('theirs')">
+                下一步 →
+              </el-button>
             </template>
             <template v-else-if="step === 'theirs'">
               <el-button size="small" @click="goStep('mine')">上一步</el-button>
-              <el-button type="primary" size="small" :disabled="!allPaired" @click="goStep('confirm')">下一步 →</el-button>
+              <el-button type="primary" size="small" :disabled="!countMatched" @click="goStep('confirm')">
+                下一步 →
+              </el-button>
             </template>
             <template v-else>
               <el-button size="small" @click="goStep('theirs')">上一步</el-button>
-              <el-button type="primary" size="small" :loading="submitting" @click="onSubmit">提交换班</el-button>
+              <el-button type="primary" size="small" :loading="submitting" :disabled="submitted" @click="onSubmit">
+                {{ submitted ? '已提交' : '提交换班' }}
+              </el-button>
             </template>
           </div>
         </div>
@@ -403,22 +436,22 @@ onMounted(() => {
 
       <!-- 右：日历 -->
       <div class="cal-wrap">
+        <div v-if="step === 'mine' && !loading && myAvailIds.size === 0" class="cal-empty">
+          本月你没有可换的班次，试试切换月份或查看下月
+        </div>
         <SwapCalendar
+          v-else
           :month="month"
           :items="items"
           :my-id="myId"
           :mine-ids="mineIds"
           :their-ids="theirIds"
-          :disabled-ids="disabledIds"
-          :target-id="targetId"
-          :step="step"
+          :scope-ids="scopeIds"
           @select="onCalendarSelect"
         />
         <div class="legend">
           <span><i class="dot mine-dot"></i>我的（已选）</span>
-          <span><i class="dot theirs-dot"></i>对方（已配）</span>
-          <span><i class="dot dim-dot"></i>当前步骤不可选</span>
-          <span><i class="dot dis-dot"></i>不可换（悬停看原因）</span>
+          <span><i class="dot theirs-dot"></i>他的（已选）</span>
         </div>
       </div>
     </div>
@@ -458,44 +491,79 @@ onMounted(() => {
   flex-direction: column;
   gap: 8px;
 }
-.hint { font-size: 12px; color: #606266; background: #ecf5ff; border: 1px solid #d9ecff; border-radius: 4px; padding: 6px 8px; }
-.target-row { display: flex; align-items: center; gap: 6px; font-size: 13px; }
-.target-label { color: #606266; }
-.target-tip { font-size: 11px; color: #909399; }
-.pair-list { display: flex; flex-direction: column; gap: 5px; overflow-y: auto; flex: 1; min-height: 0; }
-.empty { font-size: 12px; color: #c0c4cc; text-align: center; padding: 16px 0; }
-.pair-row {
+.hint {
+  flex: none;
+  font-size: 12px;
+  color: #606266;
+  background: #ecf5ff;
+  border: 1px solid #d9ecff;
+  border-radius: 4px;
+  padding: 6px 8px;
+}
+.target-row { flex: none; display: flex; align-items: center; gap: 4px; font-size: 13px; }
+.target-label { color: #606266; flex: none; }
+.count-line { flex: none; font-size: 12px; color: #606266; }
+.count-line.bad { color: #f56c6c; font-weight: 600; }
+.list { display: flex; flex-direction: column; gap: 4px; overflow-y: auto; flex: 1; min-height: 0; }
+.group-title { font-size: 11px; color: #909399; margin-top: 4px; }
+.empty { font-size: 12px; color: #c0c4cc; text-align: center; padding: 10px 0; }
+.row { display: flex; align-items: center; gap: 4px; }
+.tag {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 18px;
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid #e4e7ed;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mine-tag { background: #dbeafe; border-color: #93c5fd; color: #1e40af; }
+.theirs-tag { background: #dcfce7; border-color: #86efac; color: #166534; }
+.x { color: #f56c6c; padding: 0 2px; flex: none; }
+.need { flex: none; font-size: 11px; color: #e6a23c; }
+.need.bad { color: #f56c6c; }
+.panel-foot {
+  flex: none;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 6px;
-  background: #fafbfc;
-  border: 1px solid #ebeef5;
-  border-radius: 5px;
-  padding: 5px 7px;
-  font-size: 12px;
+  border-top: 1px solid #ebeef5;
+  padding-top: 7px;
 }
-.mine-sel { width: 120px; }
-.mine-label { font-weight: 600; color: #1e40af; }
-.arrow { color: #909399; }
-.their-label { color: #166534; font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pending { color: #c0c4cc; font-size: 11px; }
-.x { color: #f56c6c; padding: 0 4px; }
-.panel-foot { flex: none; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid #ebeef5; padding-top: 7px; }
 .count { font-size: 12px; color: #606266; }
 .foot-actions { display: flex; align-items: center; gap: 6px; }
 .cal-wrap { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.cal-empty {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: #909399;
+  background: #fff;
+  border: 1px dashed #e4e7ed;
+  border-radius: 8px;
+}
 .legend { flex: none; display: flex; gap: 14px; font-size: 11px; color: #606266; flex-wrap: wrap; }
-.legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
+.legend .dot {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  vertical-align: middle;
+  margin-right: 4px;
+}
 .mine-dot { background: #dbeafe; border: 1px solid #93c5fd; }
 .theirs-dot { background: #dcfce7; border: 1px solid #86efac; }
-.dim-dot { background: #f5f7fa; border: 1px solid #e4e7ed; opacity: 0.55; }
-.dis-dot { background: #f5f7fa; border: 1px dashed #c0c4cc; }
 @media (max-width: 1024px) {
-  /* 窄屏：高度交给页面滚动，配对面板压缩为顶部区域 */
   .page { height: auto; padding: 8px 10px 12px; }
   .body { flex-direction: column; }
   .panel { flex: none; width: 100%; }
-  .pair-list { max-height: 132px; flex: none; }
+  .list { max-height: 180px; flex: none; }
   .stepper { order: 3; flex: 1 0 100%; max-width: none; margin-top: 4px; }
 }
 </style>

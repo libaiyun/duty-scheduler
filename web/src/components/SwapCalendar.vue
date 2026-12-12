@@ -10,9 +10,8 @@ const props = defineProps<{
   myId: number
   mineIds: Set<number>
   theirIds: Set<number>
-  disabledIds: Set<number>
-  targetId: number | null
-  step: 'mine' | 'theirs' | 'confirm'
+  /** 只渲染这些班次；null 表示不过滤 */
+  scopeIds: Set<number> | null
 }>()
 
 const emit = defineEmits<{
@@ -29,11 +28,12 @@ const weeks = computed(() => {
   )
 })
 
-/** 当天全部班次（每人一条，独立点选），按开始时间排序 */
+/** 当天落在 scope 内的班次，按开始时间排序 */
 function itemsOf(day: dayjs.Dayjs): RosterItem[] {
   const key = day.format('YYYY-MM-DD')
+  const scope = props.scopeIds
   return props.items
-    .filter((i) => i.duty_date === key)
+    .filter((i) => i.duty_date === key && (scope === null || scope.has(i.id)))
     .sort((a, b) => a.start_time.localeCompare(b.start_time) || a.shift_def_id - b.shift_def_id)
 }
 
@@ -49,7 +49,6 @@ function isWeekend(day: dayjs.Dayjs): boolean {
 }
 
 function chipClass(item: RosterItem): string {
-  if (props.disabledIds.has(item.id)) return 'disabled'
   if (props.mineIds.has(item.id)) return 'mine'
   if (props.theirIds.has(item.id)) return 'theirs'
   return ''
@@ -63,13 +62,6 @@ function chipTitle(item: RosterItem): string {
 function timeText(item: RosterItem): string {
   const next = item.end_time <= item.start_time ? '次日' : ''
   return `${item.start_time}-${next}${item.end_time}`
-}
-
-/** 当前步骤下该班次是否为预期可点对象（仅用于视觉提示，真正校验在父组件） */
-function isExpected(item: RosterItem): boolean {
-  if (props.step === 'mine') return item.original_person_id === props.myId
-  if (props.step === 'theirs' && props.targetId !== null) return item.original_person_id === props.targetId
-  return false
 }
 </script>
 
@@ -101,7 +93,7 @@ function isExpected(item: RosterItem): boolean {
           :key="item.id"
           type="button"
           class="chip"
-          :class="[chipClass(item), { expected: isExpected(item), dim: !isExpected(item) && chipClass(item) === '' }]"
+          :class="chipClass(item)"
           :title="chipTitle(item)"
           @click="emit('select', item)"
         >
@@ -164,11 +156,11 @@ function isExpected(item: RosterItem): boolean {
   min-width: 0;
   flex: none;
   padding: 0 3px;
-  border: 1px solid #e4e7ed;
-  border-left: 2px solid #409eff;
+  border: 1px solid #dcdfe6;
+  border-left: 2px solid #c0c4cc;
   border-radius: 3px;
-  background: #ecf5ff;
-  color: #409eff;
+  background: #fff;
+  color: #606266;
   font-family: inherit;
   font-size: 11px;
   line-height: 15px;
@@ -185,19 +177,8 @@ function isExpected(item: RosterItem): boolean {
 .chip .person.me { font-weight: 700; }
 /* 时间默认收起，完整信息见悬停 title */
 .chip .time { display: none; }
-.chip.expected { outline: 1.5px dashed #409eff; outline-offset: 1px; }
-.chip.dim { opacity: 0.55; }
 .chip.mine { border-color: #93c5fd; border-left-color: #3b82f6; background: #dbeafe; color: #1e40af; }
 .chip.theirs { border-color: #86efac; border-left-color: #22c55e; background: #dcfce7; color: #166534; }
-.chip.disabled {
-  border-color: #e4e7ed;
-  border-left-color: #c0c4cc;
-  border-style: dashed;
-  background: #f5f7fa;
-  color: #c0c4cc;
-  cursor: not-allowed;
-}
-.chip.disabled:hover { box-shadow: none; }
 @media (max-width: 1200px) {
   .calendar { gap: 3px; }
   .chip { font-size: 10px; line-height: 14px; }
