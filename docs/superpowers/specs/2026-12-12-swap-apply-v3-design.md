@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 状态 | 已确认（待写实现计划） |
+| 状态 | 已批准（进入实现计划） |
 | 涉及页面 | `/swaps/apply`（发起换班） |
 | 涉及文件 | `web/src/views/SwapApplyView.vue`、`web/src/components/SwapCalendar.vue`、`backend/app/services/swap.py` |
 | 文档日期 | 2026-12-12 |
