@@ -13,6 +13,7 @@ const routes = [
       { path: 'roster', name: 'roster', component: () => import('@/views/RosterView.vue'), meta: { title: '排班日历', roles: ['operator', 'maintenance', 'director'] } },
       { path: 'leaves', name: 'leaves', component: () => import('@/views/LeavesView.vue'), meta: { title: '我的请假', roles: ['operator', 'director'] } },
       { path: 'leaves/apply', name: 'leave-apply', component: () => import('@/views/LeaveApplyView.vue'), meta: { title: '发起请假', roles: ['operator'] } },
+      { path: 'swaps/apply', name: 'swap-apply', component: () => import('@/views/SwapApplyView.vue'), meta: { title: '发起换班', roles: ['operator', 'maintenance', 'director'] } },
       { path: 'approval', name: 'approval', component: () => import('@/views/ApprovalView.vue'), meta: { title: '审批与顶班', roles: ['director'] } },
       { path: 'changes', name: 'changes', component: () => import('@/views/ChangesView.vue'), meta: { title: '变更中心', roles: ['operator', 'maintenance', 'director'] } },
       { path: 'logs', name: 'logs', component: () => import('@/views/DutyLogsView.vue'), meta: { title: '值班日志', roles: ['operator', 'maintenance', 'director'] } },
