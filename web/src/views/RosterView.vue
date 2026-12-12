@@ -10,7 +10,6 @@ import RosterCalendar from '@/components/RosterCalendar.vue'
 import ShiftPopover from '@/components/ShiftPopover.vue'
 import type { ShiftAction } from '@/components/ShiftPopover.vue'
 import SubstituteDialog from '@/components/SubstituteDialog.vue'
-import SwapConfirmDialog from '@/components/SwapConfirmDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 
 // ============== AUTH ==============
@@ -24,23 +23,12 @@ const items = ref<RosterItem[]>([])
 const loading = ref(false)
 const exporting = ref(false)
 
-// ============== PAIR MODE STATE MACHINE ==============
-type PairMode = null | 'swap' | 'swap-batch'
-const pairMode = ref<PairMode>(null)
-const swapA = ref<RosterItem | null>(null)          // 单对单 A
-const swapBatchMine = ref<RosterItem[]>([])         // 批量第一步收集
-const swapBatchTheirs = ref<RosterItem[]>([])       // 批量第二步收集
-const batchStep = ref<'mine' | 'theirs'>('mine')    // 批量当前步
-
 // ============== POPOVER ==============
 const popoverVisible = ref(false)
 const popoverGroup = ref<RosterItem[]>([])
 const popoverStyle = ref<Record<string, string>>({})
 
 // ============== DIALOGS ==============
-const swapDialogVisible = ref(false)
-const swapPairs = ref<{ a: RosterItem; b: RosterItem }[]>([])
-
 const subDialogVisible = ref(false)
 const subGroup = ref<RosterItem[]>([])
 const persons = ref<{ id: number; name: string }[]>([])
@@ -58,29 +46,8 @@ function onDocClick(e: MouseEvent) {
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     popoverVisible.value = false
-    if (pairMode.value) {
-      resetPairMode()
-      ElMessage.info('已取消配对')
-    }
   }
 }
-
-// ============== HIGHLIGHT KEYS ==============
-/** 换班/批量换班模式下需要高亮的 chip keys: `${dutyDate}-${shiftDefId}` */
-const highlightedKeys = computed(() => {
-  const s = new Set<string>()
-  if (pairMode.value === 'swap' && swapA.value) {
-    s.add(`${swapA.value.duty_date}-${swapA.value.shift_def_id}`)
-  } else if (pairMode.value === 'swap-batch') {
-    for (const it of swapBatchMine.value) {
-      s.add(`${it.duty_date}-${it.shift_def_id}`)
-    }
-    for (const it of swapBatchTheirs.value) {
-      s.add(`${it.duty_date}-${it.shift_def_id}`)
-    }
-  }
-  return s
-})
 
 // ============== DIRECTOR CONFLICT ==============
 const conflictDays = computed(() => {
@@ -89,21 +56,6 @@ const conflictDays = computed(() => {
   return s
 })
 const conflictCount = computed(() => conflictDays.value.size)
-
-// ============== PAIR MODE BANNER ==============
-const pairModeBanner = computed(() => {
-  if (!pairMode.value) return null
-  if (pairMode.value === 'swap' && swapA.value) {
-    return `🔄 换班配对中 · A已选：${swapA.value.duty_date} ${swapA.value.shift_name}，请点 B 班次完成配对`
-  }
-  if (pairMode.value === 'swap-batch') {
-    if (batchStep.value === 'mine') {
-      return `🔄 批量换班（步骤1/2）：已收集 ${swapBatchMine.value.length} 个"我的班次"，继续点或结束`
-    }
-    return `🔄 批量换班（步骤2/2）：已收集 ${swapBatchTheirs.value.length} / 目标 ${swapBatchMine.value.length} 个"对方班次"`
-  }
-  return null
-})
 
 // ============== DATA LOADING ==============
 async function load() {
@@ -159,69 +111,8 @@ function goSwapApply(preselect: RosterItem[] = []) {
   })
 }
 
-// ============== RESET ==============
-function resetPairMode() {
-  pairMode.value = null
-  swapA.value = null
-  swapBatchMine.value = []
-  swapBatchTheirs.value = []
-  batchStep.value = 'mine'
-}
-
 // ============== SHIFT CLICK — KEY ORCHESTRATION ==============
 async function onShiftClick(payload: { items: RosterItem[]; shiftDefId: number; dutyDate: string; originalEvent?: MouseEvent }) {
-  // --- PAIR MODE: 单对单 swap 第二步 ---
-  if (pairMode.value === 'swap' && swapA.value) {
-    const b = payload.items.find(i => i.id !== swapA.value!.id) ?? payload.items[0]
-    if (b.id === swapA.value.id) {
-      ElMessage.warning('不能选同一个班次')
-      return
-    }
-    swapPairs.value = [{ a: swapA.value, b }]
-    swapDialogVisible.value = true
-    resetPairMode()
-    popoverVisible.value = false
-    return
-  }
-
-  // --- PAIR MODE: 批量 swap ---
-  if (pairMode.value === 'swap-batch') {
-    const clickedMine = payload.items.some(i => i.actual_person_id === myId.value)
-    if (batchStep.value === 'mine') {
-      // 收集"我的班次"
-      const mineItems = payload.items.filter(i => i.actual_person_id === myId.value)
-      if (!mineItems.length) {
-        ElMessage.warning('步骤1请选择有你参与的班次')
-        return
-      }
-      for (const it of mineItems) {
-        if (!swapBatchMine.value.find(x => x.id === it.id)) {
-          swapBatchMine.value.push(it)
-        }
-      }
-    } else {
-      // 收集"对方班次"
-      for (const it of payload.items) {
-        if (!swapBatchTheirs.value.find(x => x.id === it.id)) {
-          swapBatchTheirs.value.push(it)
-        }
-      }
-      // 如果已收集的对方数量 >= 我方数量，自动配对
-      if (swapBatchTheirs.value.length >= swapBatchMine.value.length && swapBatchMine.value.length > 0) {
-        const n = swapBatchMine.value.length
-        swapPairs.value = swapBatchMine.value.slice(0, n).map((a, i) => ({
-          a,
-          b: swapBatchTheirs.value[i],
-        }))
-        swapDialogVisible.value = true
-        resetPairMode()
-        popoverVisible.value = false
-        return
-      }
-    }
-    return
-  }
-
   // --- DEFAULT: show popover ---
   popoverGroup.value = payload.items
   if (payload.originalEvent) {
@@ -235,16 +126,6 @@ async function onShiftClick(payload: { items: RosterItem[]; shiftDefId: number; 
     }
   }
   popoverVisible.value = true
-}
-
-// ============== BATCH SWAP ==============
-function startBatchSwap(): void {
-  pairMode.value = 'swap-batch'
-  batchStep.value = 'mine'
-  swapBatchMine.value = []
-  swapBatchTheirs.value = []
-  popoverVisible.value = false
-  ElMessage.info('批量换班第一步：依次点多个自己的班次')
 }
 
 // ============== POPOVER ACTION ==============
@@ -266,45 +147,6 @@ function onPopoverAction(action: ShiftAction) {
       ElMessage.info('值班日志入口')
       break
   }
-}
-
-// ============== BATCH STEP FINISH ==============
-function finishBatchMine() {
-  if (swapBatchMine.value.length === 0) {
-    ElMessage.warning('请先点选至少 1 个自己的班次')
-    return
-  }
-  batchStep.value = 'theirs'
-  ElMessage.info(`步骤1完成，共 ${swapBatchMine.value.length} 个"我的班次"；现在请依次点选同等数量的"对方班次"`)
-}
-
-function cancelPairMode() {
-  resetPairMode()
-  ElMessage.info('已取消配对')
-}
-
-// ============== SWAP CONFIRM ==============
-async function onSwapConfirm() {
-  try {
-    if (pairMode.value === 'swap' && swapA.value && swapPairs.value.length === 1) {
-      const b = swapPairs.value[0].b
-      await api.createSwap(b.actual_person_id, [{
-        initiator_shift_id: swapPairs.value[0].a.id,
-        target_shift_id: b.id,
-      }])
-    } else if (swapPairs.value.length > 0) {
-      // 批量 —— 用第一个 B 的 actual_person_id 作为 target
-      await api.createSwap(
-        swapPairs.value[0].b.actual_person_id,
-        swapPairs.value.map(p => ({ initiator_shift_id: p.a.id, target_shift_id: p.b.id })),
-      )
-    }
-    ElMessage.success('换班申请已发送')
-    swapDialogVisible.value = false
-    swapPairs.value = []
-    resetPairMode()
-    await load()
-  } catch { /* axios interceptor handles errors */ }
 }
 
 // ============== DIRECTOR EXTEND ==============
@@ -356,7 +198,6 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   document.removeEventListener('click', onDocClick)
   document.removeEventListener('keydown', onKeydown)
-  resetPairMode()
 })
 </script>
 
@@ -366,7 +207,7 @@ onBeforeUnmount(() => {
     <div class="toolbar">
       <div class="toolbar-left">
         <span class="title">📅 排班日历</span>
-        <el-button size="small" :disabled="pairMode !== null" @click="gotoMonth(-1)">‹ 上月</el-button>
+        <el-button size="small" @click="gotoMonth(-1)">‹ 上月</el-button>
         <el-date-picker
           v-model="month"
           type="month"
@@ -375,7 +216,7 @@ onBeforeUnmount(() => {
           size="small"
           style="width: 150px"
         />
-        <el-button size="small" :disabled="pairMode !== null" @click="gotoMonth(1)">下月 ›</el-button>
+        <el-button size="small" @click="gotoMonth(1)">下月 ›</el-button>
         <el-button size="small" @click="gotoToday">📅 回到本月</el-button>
       </div>
       <div class="toolbar-right">
@@ -387,7 +228,6 @@ onBeforeUnmount(() => {
           size="small"
           type="danger"
           plain
-          :disabled="pairMode !== null"
           @click="goLeaveApply()"
         >
           📝 发起请假
@@ -404,35 +244,13 @@ onBeforeUnmount(() => {
       </div>
     </div>
 
-    <!-- ====== PAIR MODE BANNER ====== -->
-    <el-alert
-      v-if="pairModeBanner"
-      type="warning"
-      show-icon
-      :closable="false"
-      class="pair-banner"
-    >
-      <template #title>
-        <span>{{ pairModeBanner }}</span>
-        <el-button
-          v-if="pairMode === 'swap-batch' && batchStep === 'mine' && swapBatchMine.length > 0"
-          size="small"
-          type="primary"
-          link
-          style="margin-left: 12px"
-          @click="finishBatchMine"
-        >完成步骤1 →</el-button>
-        <el-button size="small" link style="margin-left: 8px" @click="cancelPairMode">取消</el-button>
-      </template>
-    </el-alert>
-
     <!-- ====== CALENDAR ====== -->
     <div class="calendar-wrap">
       <RosterCalendar
         :month="month"
         :items="items"
         :my-id="myId"
-        :highlighted-keys="highlightedKeys"
+        :highlighted-keys="new Set()"
         @shift-click="onShiftClick"
       />
     </div>
@@ -459,12 +277,6 @@ onBeforeUnmount(() => {
     />
 
     <!-- ====== DIALOGS ====== -->
-    <SwapConfirmDialog
-      v-model:visible="swapDialogVisible"
-      :pairs="swapPairs"
-      @confirm="onSwapConfirm"
-    />
-
     <SubstituteDialog
       v-model:visible="subDialogVisible"
       :shift-group="subGroup"
@@ -506,10 +318,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
   color: #303133;
   margin-right: 4px;
-}
-
-.pair-banner {
-  margin-bottom: 12px;
 }
 
 .calendar-wrap {
