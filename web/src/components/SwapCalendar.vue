@@ -93,6 +93,7 @@ function isExpected(item: RosterItem): boolean {
       >
         <div class="date-row">
           <span class="date-num">{{ day.date() }}</span>
+          <span class="wd">{{ ['日', '一', '二', '三', '四', '五', '六'][day.day()] }}</span>
           <span v-if="isToday(day)" class="today-badge">今天</span>
         </div>
         <button
@@ -115,59 +116,75 @@ function isExpected(item: RosterItem): boolean {
 
 <style scoped>
 .calendar {
+  flex: 1;
+  min-height: 0;
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 6px;
+  /* minmax(0,1fr)：允许列被压缩，避免整页横向溢出 */
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-rows: auto repeat(6, minmax(0, 1fr));
+  gap: 4px;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
 }
 .weekday {
   text-align: center;
   color: #909399;
-  font-size: 12px;
-  padding: 4px 0;
+  font-size: 11px;
+  padding: 0;
+  line-height: 16px;
   font-weight: 500;
 }
 .weekday.weekend { color: #f56c6c; }
 .cell {
-  min-height: 84px;
+  min-height: 0;
+  min-width: 0;
   background: #fff;
   border: 1px solid #ebeef5;
-  border-radius: 6px;
-  padding: 4px;
+  border-radius: 5px;
+  padding: 2px 3px;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
+  /* 单日班次过多时仅单元格内部滚动，页面不滚动 */
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 .cell.outside { opacity: 0.45; }
 .cell.today { border-color: #409eff; }
-.date-row { display: flex; align-items: center; gap: 4px; margin-bottom: 2px; }
-.date-num { font-size: 12px; color: #909399; font-weight: 500; }
+.date-row { display: flex; align-items: center; gap: 3px; flex: none; line-height: 14px; }
+.date-num { font-size: 11px; color: #909399; font-weight: 500; }
+/* 星期文字仅移动端列表态显示 */
+.wd { display: none; font-size: 11px; color: #909399; }
 .cell.weekend .date-num { color: #f56c6c; }
-.today-badge { font-size: 10px; color: #fff; background: #409eff; padding: 0 4px; border-radius: 3px; line-height: 14px; }
+.today-badge { font-size: 9px; color: #fff; background: #409eff; padding: 0 3px; border-radius: 3px; line-height: 12px; }
 .chip {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   width: 100%;
-  padding: 2px 5px;
+  min-width: 0;
+  flex: none;
+  padding: 0 3px;
   border: 1px solid #e4e7ed;
-  border-left: 3px solid #409eff;
+  border-left: 2px solid #409eff;
   border-radius: 3px;
   background: #ecf5ff;
   color: #409eff;
   font-family: inherit;
   font-size: 11px;
-  line-height: 16px;
+  line-height: 15px;
   text-align: left;
   cursor: pointer;
   overflow: hidden;
   white-space: nowrap;
 }
-.chip:hover { box-shadow: 0 1px 4px rgba(64, 158, 255, 0.25); }
-.chip .shift-name { font-weight: 700; flex-shrink: 0; }
-.chip .person { flex-shrink: 0; }
+.cell::-webkit-scrollbar { width: 4px; }
+.cell::-webkit-scrollbar-thumb { background: #dcdfe6; border-radius: 2px; }
+.chip:hover { box-shadow: 0 1px 3px rgba(64, 158, 255, 0.25); }
+.chip .shift-name { font-weight: 700; flex: none; }
+.chip .person { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .chip .person.me { font-weight: 700; }
-.chip .time { overflow: hidden; text-overflow: ellipsis; opacity: 0.8; }
+/* 时间默认收起，完整信息见悬停 title */
+.chip .time { display: none; }
 .chip.expected { outline: 1.5px dashed #409eff; outline-offset: 1px; }
 .chip.dim { opacity: 0.55; }
 .chip.mine { border-color: #93c5fd; border-left-color: #3b82f6; background: #dbeafe; color: #1e40af; }
@@ -181,9 +198,35 @@ function isExpected(item: RosterItem): boolean {
   cursor: not-allowed;
 }
 .chip.disabled:hover { box-shadow: none; }
+@media (max-width: 1200px) {
+  .calendar { gap: 3px; }
+  .chip { font-size: 10px; line-height: 14px; }
+}
 @media (max-width: 768px) {
-  .cell { min-height: 60px; padding: 3px; }
-  .chip { font-size: 10px; padding: 1px 3px; }
-  .chip .time { display: none; }
+  /* 平板：不再撑满高度，按内容排布，由页面纵向滚动 */
+  .calendar { flex: none; grid-template-rows: auto repeat(6, minmax(56px, auto)); }
+  .cell { min-height: 56px; }
+  .chip { font-size: 10px; }
+}
+@media (max-width: 640px) {
+  /* 手机：7 列过窄，改为按天竖排的紧凑列表 */
+  .calendar { display: block; flex: none; }
+  .weekday { display: none; }
+  .cell {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    min-height: 0;
+    margin-bottom: 4px;
+    padding: 4px 6px;
+    overflow: visible;
+  }
+  .cell.outside { display: none; }
+  .date-row { flex: 0 0 auto; min-width: 54px; margin: 0; gap: 2px; }
+  .date-num { font-size: 12px; font-weight: 600; color: #303133; }
+  .wd { display: inline; }
+  .chip { width: auto; flex: 0 0 auto; padding: 1px 5px; font-size: 11px; }
+  .chip .person { flex: 0 0 auto; overflow: visible; }
 }
 </style>

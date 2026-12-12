@@ -426,38 +426,43 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.page { padding: 16px; min-height: 100%; }
+.page {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
 .topbar {
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: 10px;
   flex-wrap: wrap;
 }
-.topbar-left { display: flex; align-items: center; gap: 10px; }
-.title { font-size: 16px; font-weight: 700; color: #303133; }
-.stepper { flex: 1; max-width: 460px; }
-.topbar-right { display: flex; align-items: center; gap: 6px; }
-.body { display: flex; gap: 12px; align-items: flex-start; }
+.topbar-left { display: flex; align-items: center; gap: 8px; }
+.title { font-size: 15px; font-weight: 700; color: #303133; }
+.stepper { flex: 1; max-width: 420px; min-width: 240px; }
+.topbar-right { display: flex; align-items: center; gap: 4px; }
+.body { flex: 1; min-height: 0; display: flex; gap: 10px; align-items: stretch; }
 .panel {
-  flex: 0 0 300px;
+  flex: 0 0 280px;
+  min-height: 0;
   background: #fff;
   border: 1px solid #ebeef5;
   border-radius: 8px;
-  padding: 12px;
+  padding: 10px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  position: sticky;
-  top: 16px;
-  max-height: calc(100vh - 48px);
+  gap: 8px;
 }
 .hint { font-size: 12px; color: #606266; background: #ecf5ff; border: 1px solid #d9ecff; border-radius: 4px; padding: 6px 8px; }
 .target-row { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .target-label { color: #606266; }
 .target-tip { font-size: 11px; color: #909399; }
-.pair-list { display: flex; flex-direction: column; gap: 5px; overflow-y: auto; flex: 1; }
+.pair-list { display: flex; flex-direction: column; gap: 5px; overflow-y: auto; flex: 1; min-height: 0; }
 .empty { font-size: 12px; color: #c0c4cc; text-align: center; padding: 16px 0; }
 .pair-row {
   display: flex;
@@ -475,19 +480,22 @@ onMounted(() => {
 .their-label { color: #166534; font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pending { color: #c0c4cc; font-size: 11px; }
 .x { color: #f56c6c; padding: 0 4px; }
-.panel-foot { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid #ebeef5; padding-top: 8px; }
+.panel-foot { flex: none; display: flex; align-items: center; justify-content: space-between; border-top: 1px solid #ebeef5; padding-top: 7px; }
 .count { font-size: 12px; color: #606266; }
 .foot-actions { display: flex; align-items: center; gap: 6px; }
-.cal-wrap { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-.legend { display: flex; gap: 16px; font-size: 11px; color: #606266; flex-wrap: wrap; }
+.cal-wrap { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.legend { flex: none; display: flex; gap: 14px; font-size: 11px; color: #606266; flex-wrap: wrap; }
 .legend .dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: middle; margin-right: 4px; }
 .mine-dot { background: #dbeafe; border: 1px solid #93c5fd; }
 .theirs-dot { background: #dcfce7; border: 1px solid #86efac; }
 .dim-dot { background: #f5f7fa; border: 1px solid #e4e7ed; opacity: 0.55; }
 .dis-dot { background: #f5f7fa; border: 1px dashed #c0c4cc; }
 @media (max-width: 1024px) {
+  /* 窄屏：高度交给页面滚动，配对面板压缩为顶部区域 */
+  .page { height: auto; padding: 8px 10px 12px; }
   .body { flex-direction: column; }
-  .panel { flex: none; width: 100%; position: static; max-height: none; }
-  .cal-wrap { width: 100%; }
+  .panel { flex: none; width: 100%; }
+  .pair-list { max-height: 132px; flex: none; }
+  .stepper { order: 3; flex: 1 0 100%; max-width: none; margin-top: 4px; }
 }
 </style>
