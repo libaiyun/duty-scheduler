@@ -11,7 +11,7 @@ import SwapCalendar from '@/components/SwapCalendar.vue'
 import SwapResultCard from '@/components/SwapResultCard.vue'
 import { useAuthStore } from '@/stores/auth'
 
-type Step = 'mine' | 'theirs' | 'confirm'
+type Step = 'mine' | 'theirs' | 'confirm' | 'done'
 interface ApiErrorDetail { detail?: { code?: string } }
 
 const route = useRoute()
@@ -47,6 +47,7 @@ const persons = ref<{ id: number; name: string }[]>([])
 const loading = ref(false)
 const submitting = ref(false)
 const submitted = ref(false)
+const submitOutcome = ref<'created' | 'duplicate'>('created')
 
 const preselectIds = (typeof route.query.shift === 'string' ? route.query.shift : '')
   .split(',')
@@ -120,7 +121,9 @@ const exceeded = computed(() => theirs.value.length > mine.value.length)
 const targetName = computed(
   () => persons.value.find((p) => p.id === targetId.value)?.name ?? theirs.value[0]?.person_name ?? '对方',
 )
-const activeStep = computed(() => (step.value === 'mine' ? 0 : step.value === 'theirs' ? 1 : 2))
+const activeStep = computed(() =>
+  step.value === 'mine' ? 0 : step.value === 'theirs' ? 1 : step.value === 'confirm' ? 2 : 3,
+)
 
 // ============== 同日双班风险（仅已加载月份） ==============
 function dupDateLabels(dates: string[], make: (label: string) => string): string[] {
@@ -252,6 +255,18 @@ function clearAll() {
   step.value = 'mine'
 }
 
+function goChanges() {
+  router.push({ name: 'changes' })
+}
+function goRoster() {
+  router.push({ name: 'roster' })
+}
+function startAgain() {
+  clearAll()
+  submitted.value = false
+  submitOutcome.value = 'created'
+}
+
 function onTargetSelect(v: number | null | undefined) {
   onTargetChange(v ?? null)
 }
@@ -292,15 +307,15 @@ async function onSubmit() {
   submitting.value = true
   try {
     await api.createSwap(targetId.value, payload)
+    submitOutcome.value = 'created'
     submitted.value = true
-    ElMessage.success('换班申请已提交，等待对方确认')
-    router.replace({ name: 'roster' })
+    step.value = 'done'
   } catch (e) {
     const err = e as AxiosError<ApiErrorDetail>
     if (err.response?.status === 409 && err.response.data?.detail?.code === 'duplicate_swap') {
+      submitOutcome.value = 'duplicate'
       submitted.value = true
-      ElMessage.warning('该换班申请已提交，请到变更中心查看')
-      router.replace({ name: 'roster' })
+      step.value = 'done'
     }
     /* 其他错误由 axios 拦截器提示，保留已选内容 */
   } finally {
@@ -343,7 +358,7 @@ onMounted(() => {
 
     <div class="body">
       <!-- 左：操作面板 -->
-      <div class="panel">
+      <div class="panel" :class="{ 'is-done': step === 'done' }">
         <!-- ① 选我的 -->
         <template v-if="step === 'mine'">
           <div class="hint">点日历上你自己的班次，可多选（再点一次取消）</div>
@@ -396,7 +411,7 @@ onMounted(() => {
         </template>
 
         <!-- ③ 确认 -->
-        <template v-else>
+        <template v-else-if="step === 'confirm'">
           <SwapResultCard
             :mine="mineSorted"
             :theirs="theirsSorted"
@@ -405,7 +420,33 @@ onMounted(() => {
           />
         </template>
 
-        <div class="panel-foot">
+        <!-- ④ 已提交成功态 -->
+        <template v-else>
+          <div class="done-card">
+            <div class="done-head">
+              <span class="done-check">✓</span>
+              <span class="done-title">{{ submitOutcome === 'created' ? '换班申请已提交' : '该换班申请已存在' }}</span>
+            </div>
+            <div class="done-sub">
+              <template v-if="submitOutcome === 'created'">等待 <b>{{ targetName }}</b> 确认，结果会同步到变更中心。</template>
+              <template v-else>相同申请此前已提交，可到变更中心查看进度。</template>
+            </div>
+            <div class="done-status"><span class="dotp"></span>当前状态：待对方确认</div>
+            <div class="done-detail">
+              <div class="dt">我交出（{{ mineSorted.length }} 班）</div>
+              <div><span v-for="m in mineSorted" :key="m.id" class="pill mine">{{ label(m) }}</span></div>
+              <div class="dt">我接手（{{ theirsSorted.length }} 班）</div>
+              <div><span v-for="t in theirsSorted" :key="t.id" class="pill theirs">{{ label(t) }}</span></div>
+            </div>
+            <div class="done-acts">
+              <el-button type="primary" @click="goChanges">去变更中心查看 / 跟踪</el-button>
+              <el-button @click="goRoster">返回排班</el-button>
+              <el-button text @click="startAgain">再发起一个换班</el-button>
+            </div>
+          </div>
+        </template>
+
+        <div class="panel-foot" v-if="step !== 'done'">
           <span class="count">
             <template v-if="step === 'mine'">已选 {{ mine.length }} 个</template>
             <template v-else-if="step === 'theirs'">已选 {{ theirs.length }} / {{ mine.length }}</template>
@@ -447,6 +488,7 @@ onMounted(() => {
           :mine-ids="mineIds"
           :their-ids="theirIds"
           :scope-ids="scopeIds"
+          :readonly="step === 'done'"
           @select="onCalendarSelect"
         />
         <div class="legend">
@@ -559,6 +601,23 @@ onMounted(() => {
 }
 .mine-dot { background: #dbeafe; border: 1px solid #93c5fd; }
 .theirs-dot { background: #dcfce7; border: 1px solid #86efac; }
+.panel.is-done { background: #f0f9eb; border-color: #e1f3d8; }
+.done-card { display: flex; flex-direction: column; gap: 10px; height: 100%; }
+.done-head { display: flex; align-items: center; gap: 8px; }
+.done-check { width: 24px; height: 24px; border-radius: 50%; background: #67c23a; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 15px; flex: none; }
+.done-title { font-size: 15px; font-weight: 700; color: #529b2e; }
+.done-sub { font-size: 12px; color: #606266; line-height: 1.6; }
+.done-sub b { color: #303133; }
+.done-status { font-size: 12px; color: #e6a23c; display: flex; align-items: center; gap: 6px; }
+.done-status .dotp { width: 7px; height: 7px; border-radius: 50%; background: #e6a23c; }
+.done-detail { background: #fff; border: 1px solid #ebeef5; border-radius: 6px; padding: 10px; font-size: 12px; overflow-y: auto; flex: 1; min-height: 0; }
+.done-detail .dt { color: #909399; font-size: 11px; margin: 8px 0 4px; }
+.done-detail .dt:first-child { margin-top: 0; }
+.pill { display: inline-block; border-radius: 3px; padding: 1px 6px; margin: 0 4px 4px 0; font-size: 12px; line-height: 18px; border: 1px solid; }
+.pill.mine { background: #dbeafe; border-color: #93c5fd; color: #1e40af; }
+.pill.theirs { background: #dcfce7; border-color: #86efac; color: #166534; }
+.done-acts { display: flex; flex-direction: column; gap: 8px; flex: none; }
+.done-acts .el-button { margin: 0; width: 100%; }
 @media (max-width: 1024px) {
   .page { height: auto; padding: 8px 10px 12px; }
   .body { flex-direction: column; }
