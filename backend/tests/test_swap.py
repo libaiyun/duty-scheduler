@@ -98,3 +98,37 @@ async def test_swap_equal_sets_ok(client, session):
     }, headers=_auth(a.id, Role.operator, r.id))
     assert resp.status_code == 201
     assert resp.json()["status"] == "pending"
+
+
+async def test_swap_list_returns_shift_briefs(client, session):
+    r, a, b, a1, a2, b1, b2 = await _seed_multi(session)
+    await session.commit()
+    created = await client.post("/api/v1/swaps", json={
+        "target_id": b.id,
+        "pairs": [
+            {"initiator_shift_id": a1.id, "target_shift_id": b1.id},
+            {"initiator_shift_id": a2.id, "target_shift_id": b2.id},
+        ],
+    }, headers=_auth(a.id, Role.operator, r.id))
+    assert created.status_code == 201
+    body = created.json()
+    assert len(body["initiator_shifts"]) == 2
+    assert len(body["target_shifts"]) == 2
+
+    sid = body["id"]
+    resp = await client.get("/api/v1/swaps", headers=_auth(b.id, Role.operator, r.id))
+    assert resp.status_code == 200
+    row = next(d for d in resp.json() if d["id"] == sid)
+
+    assert [x["duty_date"] for x in row["initiator_shifts"]] == [
+        a1.duty_date.isoformat(), a2.duty_date.isoformat(),
+    ]
+    assert [x["duty_date"] for x in row["target_shifts"]] == [
+        b1.duty_date.isoformat(), b2.duty_date.isoformat(),
+    ]
+    assert row["initiator_shifts"][0]["shift_name"] == "早班"
+    assert row["initiator_shifts"][0]["person_name"] == "李强"
+    assert row["initiator_shifts"][0]["person_id"] == a.id
+    assert row["target_shifts"][0]["person_name"] == "王芳"
+    assert row["target_shifts"][0]["person_id"] == b.id
+    assert row["initiator_shifts"][0]["start_time"] == "00:00:00"

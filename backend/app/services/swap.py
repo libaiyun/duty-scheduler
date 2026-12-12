@@ -12,6 +12,9 @@ from app.models.enums import (
     DutyMark, DutyStatus, LeaveStatus, Role, SubstituteStatus, SwapStatus,
 )
 from app.services.leave import notify
+from collections.abc import Sequence
+
+from app.schemas.swap import SwapShiftBrief
 
 TZ = ZoneInfo("Asia/Shanghai")
 
@@ -153,3 +156,58 @@ async def cancel(db: AsyncSession, sw: SwapRequest, actor: Person) -> None:
         raise AppError("bad_state", "当前状态不可取消", 409)
     sw.status = SwapStatus.cancelled
     await db.flush()
+
+
+async def load_briefs(
+    db: AsyncSession, swaps: Sequence[SwapRequest]
+) -> dict[int, tuple[list[SwapShiftBrief], list[SwapShiftBrief]]]:
+    """批量装载换班单两侧的班次摘要，固定三次 IN 查询，不随单据数量增长。"""
+    if not swaps:
+        return {}
+    ids = [s.id for s in swaps]
+    result: dict[int, tuple[list[SwapShiftBrief], list[SwapShiftBrief]]] = {i: ([], []) for i in ids}
+
+    items = (
+        await db.execute(select(SwapItem).where(SwapItem.swap_request_id.in_(ids)))
+    ).scalars().all()
+    if not items:
+        return result
+
+    shift_ids = {it.initiator_shift_id for it in items} | {it.target_shift_id for it in items}
+    shifts = {
+        ds.id: ds
+        for ds in (await db.execute(select(DutyShift).where(DutyShift.id.in_(shift_ids)))).scalars().all()
+    }
+
+    person_ids = {ds.original_person_id for ds in shifts.values() if ds.original_person_id}
+    names: dict[int, str] = {}
+    if person_ids:
+        names = {
+            p.id: p.name
+            for p in (await db.execute(select(Person).where(Person.id.in_(person_ids)))).scalars().all()
+        }
+
+    def _brief(ds: DutyShift) -> SwapShiftBrief:
+        return SwapShiftBrief(
+            id=ds.id,
+            duty_date=ds.duty_date,
+            shift_name=ds.shift_name,
+            start_time=ds.start_time,
+            end_time=ds.end_time,
+            person_id=ds.original_person_id,
+            person_name=names.get(ds.original_person_id, "") if ds.original_person_id else "",
+        )
+
+    for it in items:
+        init, tgt = result[it.swap_request_id]
+        a = shifts.get(it.initiator_shift_id)
+        b = shifts.get(it.target_shift_id)
+        if a:
+            init.append(_brief(a))
+        if b:
+            tgt.append(_brief(b))
+
+    for init, tgt in result.values():
+        init.sort(key=lambda x: (x.duty_date, x.start_time or time.min))
+        tgt.sort(key=lambda x: (x.duty_date, x.start_time or time.min))
+    return result

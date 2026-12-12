@@ -19,7 +19,7 @@ async def create(body: SwapCreateIn, db: AsyncSession = Depends(get_session), ac
     sw = await svc.create_swap(db, actor, body.target_id, body.pairs)
     await db.commit()
     await db.refresh(sw)
-    return sw
+    return (await _serialize(db, [sw]))[0]
 
 
 @router.get("", response_model=list[SwapOut])
@@ -27,7 +27,8 @@ async def list_swaps(db: AsyncSession = Depends(get_session), actor: Person = De
     stmt = select(SwapRequest).order_by(SwapRequest.id.desc())
     if actor.role != Role.admin:
         stmt = stmt.where(SwapRequest.room_id == actor.room_id)
-    return (await db.execute(stmt)).scalars().all()
+    rows = (await db.execute(stmt)).scalars().all()
+    return await _serialize(db, list(rows))
 
 
 async def _get(db, sid):
@@ -37,12 +38,25 @@ async def _get(db, sid):
     return sw
 
 
+async def _serialize(db: AsyncSession, sws: list[SwapRequest]) -> list[SwapOut]:
+    briefs = await svc.load_briefs(db, sws)
+    out: list[SwapOut] = []
+    for sw in sws:
+        init, tgt = briefs.get(sw.id, ([], []))
+        out.append(
+            SwapOut.model_validate(sw).model_copy(
+                update={"initiator_shifts": init, "target_shifts": tgt}
+            )
+        )
+    return out
+
+
 @router.post("/{sid}/confirm", response_model=SwapOut)
 async def confirm(sid: int, db: AsyncSession = Depends(get_session), actor: Person = Depends(get_current_person)):
     sw = await _get(db, sid)
     await svc.confirm(db, sw, actor)
     await db.commit(); await db.refresh(sw)
-    return sw
+    return (await _serialize(db, [sw]))[0]
 
 
 @router.post("/{sid}/reject", response_model=SwapOut)
@@ -50,7 +64,7 @@ async def reject(sid: int, db: AsyncSession = Depends(get_session), actor: Perso
     sw = await _get(db, sid)
     await svc.reject(db, sw, actor)
     await db.commit(); await db.refresh(sw)
-    return sw
+    return (await _serialize(db, [sw]))[0]
 
 
 @router.post("/{sid}/director-reject", response_model=SwapOut)
@@ -58,7 +72,7 @@ async def director_reject(sid: int, db: AsyncSession = Depends(get_session), act
     sw = await _get(db, sid)
     await svc.director_reject(db, sw, actor)
     await db.commit(); await db.refresh(sw)
-    return sw
+    return (await _serialize(db, [sw]))[0]
 
 
 @router.post("/{sid}/cancel", response_model=SwapOut)
@@ -66,4 +80,4 @@ async def cancel(sid: int, db: AsyncSession = Depends(get_session), actor: Perso
     sw = await _get(db, sid)
     await svc.cancel(db, sw, actor)
     await db.commit(); await db.refresh(sw)
-    return sw
+    return (await _serialize(db, [sw]))[0]
