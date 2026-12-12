@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>换班工作台 · 方案B 原型</title>
+<style>
+  :root { --blue:#3b82f6; --blue-bg:#eff6ff; --green:#16a34a; --green-bg:#f0fdf4; --line:#e5e7eb; --text:#111827; --sub:#6b7280; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; color:var(--text); background:#f3f4f6; }
+  .top { height:52px; background:#fff; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:10px; padding:0 14px; position:sticky; top:0; z-index:5; }
+  .top .back { color:var(--sub); font-size:13px; cursor:pointer; }
+  .top h1 { font-size:16px; margin:0; font-weight:700; }
+  .top .spacer { flex:1; }
+  .badge { font-size:12px; color:var(--sub); }
+
+  .wrap { max-width:1080px; margin:0 auto; padding:12px 14px 84px; }
+
+  .bar { background:#fff; border:1px solid var(--line); border-radius:10px; padding:10px 12px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+  .bar label { font-size:13px; color:var(--sub); }
+  select, button { font-family:inherit; }
+  .sel { height:32px; border:1px solid #d1d5db; border-radius:6px; padding:0 8px; font-size:13px; background:#fff; min-width:130px; }
+  .btn { height:32px; border-radius:6px; border:1px solid #d1d5db; background:#fff; padding:0 12px; font-size:13px; cursor:pointer; }
+  .btn:hover { border-color:var(--blue); color:var(--blue); }
+  .btn.primary { background:var(--blue); border-color:var(--blue); color:#fff; }
+  .btn.primary:hover { opacity:.9; color:#fff; }
+  .btn.ghost { border-style:dashed; color:var(--sub); }
+  .tip { font-size:12px; color:var(--sub); margin-left:auto; }
+
+  .cols { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .panel { background:#fff; border:1px solid var(--line); border-radius:10px; overflow:hidden; display:flex; flex-direction:column; min-height:0; }
+  .panel-hd { padding:9px 12px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; }
+  .panel-hd .dot { width:8px; height:8px; border-radius:50%; }
+  .panel-hd.my .dot { background:var(--blue); }
+  .panel-hd.their .dot { background:var(--green); }
+  .panel-hd .cnt { margin-left:auto; font-weight:400; font-size:12px; color:var(--sub); }
+  .list { padding:8px; display:flex; flex-direction:column; gap:6px; overflow-y:auto; max-height:calc(100vh - 250px); }
+
+  .row { display:flex; align-items:center; gap:8px; border:1px solid var(--line); border-radius:8px; padding:7px 9px; font-size:13px; cursor:pointer; background:#fff; transition:.12s; }
+  .row:hover { border-color:#93c5fd; background:#fafcff; }
+  .row .d { font-weight:600; white-space:nowrap; }
+  .row .wd { font-size:11px; color:var(--sub); }
+  .row .sh { font-size:12px; padding:1px 6px; border-radius:4px; background:#f3f4f6; color:#374151; white-space:nowrap; }
+  .row .tm { font-size:12px; color:var(--sub); white-space:nowrap; }
+  .row .st { margin-left:auto; font-size:12px; white-space:nowrap; }
+  .row .st.pending { color:#9ca3af; }
+  .row.paired { border-color:#bbf7d0; background:var(--green-bg); }
+  .row.paired.mine { border-color:#bfdbfe; background:var(--blue-bg); }
+  .row .st.ok { color:var(--green); font-weight:600; }
+  .row .unpair { border:none; background:transparent; color:#ef4444; cursor:pointer; font-size:15px; line-height:1; padding:0 2px; }
+  .row.disabled { opacity:.45; cursor:not-allowed; }
+  .row.suggest { outline:2px dashed #f59e0b; outline-offset:1px; }
+
+  .footbar { position:fixed; left:0; right:0; bottom:0; background:#fff; border-top:1px solid var(--line); padding:10px 14px; display:flex; align-items:center; gap:12px; }
+  .footbar .inner { max-width:1080px; margin:0 auto; width:100%; display:flex; align-items:center; gap:12px; }
+  .footbar .sum { font-size:13px; color:var(--sub); }
+  .footbar .sum b { color:var(--text); }
+  .footbar .spacer { flex:1; }
+
+  .empty { padding:24px 10px; text-align:center; color:#9ca3af; font-size:12px; }
+  .hint { background:#fffbeb; border:1px solid #fde68a; color:#92400e; font-size:12px; border-radius:8px; padding:7px 10px; margin-bottom:8px; display:none; }
+  .hint.show { display:block; }
+  .toast { position:fixed; top:14px; left:50%; transform:translateX(-50%); background:#111827; color:#fff; font-size:13px; padding:8px 14px; border-radius:6px; opacity:0; transition:.2s; pointer-events:none; z-index:20; }
+  .toast.show { opacity:.92; }
+  .tag { font-size:11px; background:#eef2ff; color:#4338ca; border-radius:4px; padding:1px 6px; }
+
+  @media (max-width:760px) {
+    .cols { grid-template-columns:1fr; }
+    .list { max-height:none; }
+    .wrap { padding-bottom:96px; }
+    .row { font-size:12px; }
+    .row .tm { display:none; }
+    .tip { margin-left:0; width:100%; }
+  }
+</style>
+</head>
+<body>
+<div class="top">
+  <span class="back">← 返回排班</span>
+  <h1>发起换班</h1>
+  <span class="spacer"></span>
+  <span class="badge">只显示与你相关的班次，无需翻日历</span>
+</div>
+
+<div class="wrap">
+  <div class="bar">
+    <label>对方人</label>
+    <select class="sel" id="target">
+      <option value="">选择同事…</option>
+      <option value="17">黄宇</option>
+      <option value="18">曾建豪</option>
+      <option value="20">陈浪</option>
+    </select>
+    <label>范围</label>
+    <select class="sel" id="range">
+      <option>未来 30 天</option>
+      <option>本月</option>
+      <option>未来 60 天</option>
+    </select>
+    <button class="btn ghost" id="auto">智能配对建议</button>
+    <span class="tip" id="tip">先选对方人，再左右各点一个班次即可配对</span>
+  </div>
+
+  <div class="hint" id="hint">已按「同班次优先、日期最接近」生成建议配对（橙色虚线），确认无误可直接提交，也可手动调整。</div>
+
+  <div class="cols">
+    <section class="panel">
+      <div class="panel-hd my"><i class="dot"></i>我的班次<span class="cnt" id="cntMine">0</span></div>
+      <div class="list" id="mineList"></div>
+    </section>
+    <section class="panel">
+      <div class="panel-hd their"><i class="dot"></i>对方班次<span class="cnt" id="cntTheirs">0</span></div>
+      <div class="list" id="theirList"></div>
+    </section>
+  </div>
+</div>
+
+<div class="footbar">
+  <div class="inner">
+    <span class="sum" id="sum">尚未配对</span>
+    <span class="spacer"></span>
+    <button class="btn" id="clear">清空</button>
+    <button class="btn primary" id="submit">提交换班</button>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const MY = [
+  { id: 51, d: '2026-12-12', wd: '周六', sh: '中班', tm: '08:00-16:00' },
+  { id: 52, d: '2026-12-13', wd: '周日', sh: '中班', tm: '08:00-16:00' },
+  { id: 55, d: '2026-12-16', wd: '周三', sh: '中班', tm: '08:00-16:00' },
+  { id: 56, d: '2026-12-17', wd: '周四', sh: '中班', tm: '08:00-16:00' },
+  { id: 59, d: '2026-12-20', wd: '周日', sh: '中班', tm: '08:00-16:00' },
+  { id: 60, d: '2026-12-21', wd: '周一', sh: '中班', tm: '08:00-16:00' },
+  { id: 63, d: '2026-12-24', wd: '周四', sh: '中班', tm: '08:00-16:00' },
+  { id: 64, d: '2026-12-25', wd: '周五', sh: '中班', tm: '08:00-16:00' },
+];
+
+const THEIRS = {
+  17: [
+    { id: 65, d: '2026-12-12', wd: '周六', sh: '晚班', tm: '16:00-次日00:00' },
+    { id: 66, d: '2026-12-13', wd: '周日', sh: '早班', tm: '00:00-08:00' },
+    { id: 69, d: '2026-12-15', wd: '周二', sh: '晚班', tm: '16:00-次日00:00' },
+    { id: 70, d: '2026-12-16', wd: '周三', sh: '早班', tm: '00:00-08:00' },
+    { id: 73, d: '2026-12-18', wd: '周五', sh: '晚班', tm: '16:00-次日00:00' },
+    { id: 74, d: '2026-12-19', wd: '周六', sh: '早班', tm: '00:00-08:00' },
+    { id: 77, d: '2026-12-21', wd: '周一', sh: '晚班', tm: '16:00-次日00:00' },
+    { id: 78, d: '2026-12-22', wd: '周二', sh: '早班', tm: '00:00-08:00' },
+  ],
+  18: [
+    { id: 81, d: '2026-12-13', wd: '周日', sh: '中班', tm: '08:00-16:00' },
+    { id: 82, d: '2026-12-16', wd: '周三', sh: '中班', tm: '08:00-16:00' },
+    { id: 85, d: '2026-12-20', wd: '周日', sh: '中班', tm: '08:00-16:00' },
+    { id: 86, d: '2026-12-24', wd: '周四', sh: '中班', tm: '08:00-16:00' },
+  ],
+  20: [
+    { id: 91, d: '2026-12-14', wd: '周一', sh: '早班', tm: '00:00-08:00' },
+    { id: 92, d: '2026-12-17', wd: '周四', sh: '早班', tm: '00:00-08:00' },
+    { id: 95, d: '2026-12-23', wd: '周三', sh: '晚班', tm: '16:00-次日00:00' },
+    { id: 96, d: '2026-12-26', wd: '周六', sh: '晚班', tm: '16:00-次日00:00' },
+  ],
+};
+
+const state = { targetId: '', pairs: [] }; // pairs: [{m: id, t: id}]
+const $ = (id) => document.getElementById(id);
+
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('show'), 1600);
+}
+
+function theirItems() { return THEIRS[state.targetId] || []; }
+function pairOfMine(id) { return state.pairs.find(p => p.m === id); }
+function pairOfTheir(id) { return state.pairs.find(p => p.t === id); }
+function mineById(id) { return MY.find(m => m.id === id); }
+function theirById(id) { return theirItems().find(t => t.id === id); }
+
+function render() {
+  const tgt = state.targetId;
+  $('cntMine').textContent = `${state.pairs.length} / ${MY.length} 已配`;
+  $('cntTheirs').textContent = tgt ? `${theirItems().length} 个可换` : '待选择对方人';
+
+  // 我的班次
+  const ml = $('mineList');
+  ml.innerHTML = MY.map(m => {
+    const p = pairOfMine(m.id);
+    const t = p ? theirById(p.t) : null;
+    return `<div class="row mine ${p ? 'paired' : ''}" data-mine="${m.id}">
+      <span class="d">${m.d.slice(5)}</span><span class="wd">${m.wd}</span>
+      <span class="sh">${m.sh}</span><span class="tm">${m.tm}</span>
+      <span class="st ${p ? 'ok' : 'pending'}">${p ? `⇄ ${t.d.slice(5)} ${t.sh}` : '待配'}</span>
+      ${p ? `<button class="unpair" data-unpair="${p.t}" title="取消配对">×</button>` : ''}
+    </div>`;
+  }).join('');
+
+  // 对方班次
+  const tl = $('theirList');
+  if (!tgt) {
+    tl.innerHTML = `<div class="empty">先在上方选择对方人</div>`;
+  } else {
+    tl.innerHTML = theirItems().map(t => {
+      const p = pairOfTheir(t.id);
+      const m = p ? mineById(p.m) : null;
+      return `<div class="row ${p ? 'paired' : ''}" data-their="${t.id}">
+        <span class="d">${t.d.slice(5)}</span><span class="wd">${t.wd}</span>
+        <span class="sh">${t.sh}</span><span class="tm">${t.tm}</span>
+        <span class="st ${p ? 'ok' : 'pending'}">${p ? `⇄ 我的 ${m.d.slice(5)}` : '可换'}</span>
+        ${p ? `<button class="unpair" data-unpair="${t.id}" title="取消配对">×</button>` : ''}
+      </div>`;
+    }).join('');
+  }
+
+  const n = state.pairs.length;
+  $('sum').innerHTML = n === 0
+    ? '尚未配对'
+    : `已配对 <b>${n}</b> 组 · ${n === MY.length ? '全部班次已覆盖' : `还有 ${MY.length - n} 个我的班次未配`}`;
+  $('submit').disabled = n === 0 || !tgt;
+  $('tip').textContent = tgt
+    ? `点击右侧任一「可换」班次，将自动配给下一个未配的我的班次`
+    : '先选对方人，再左右各点一个班次即可配对';
+}
+
+function pair(mineId) {
+  if (!state.targetId) { toast('请先选择对方人'); return; }
+  if (pairOfMine(mineId)) { toast('该班次已配对，先点 × 取消'); return; }
+  const free = theirItems().find(t => !pairOfTheir(t.id));
+  if (!free) { toast('对方可换班次已用完'); return; }
+  state.pairs.push({ m: mineId, t: free.id });
+  render();
+}
+
+function pairByTheir(theirId) {
+  if (pairOfTheir(theirId)) { // 取消
+    state.pairs = state.pairs.filter(p => p.t !== theirId);
+    render(); return;
+  }
+  const free = MY.find(m => !pairOfMine(m.id));
+  if (!free) { toast('我的班次已全部配对'); return; }
+  state.pairs.push({ m: free.id, t: theirId });
+  render();
+}
+
+function autoPair() {
+  if (!state.targetId) { toast('请先选择对方人'); return; }
+  state.pairs = [];
+  const theirs = [...theirItems()];
+  const used = new Set();
+  // 同班次优先 + 日期最接近
+  for (const m of MY) {
+    let best = null, bestScore = Infinity;
+    for (const t of theirs) {
+      if (used.has(t.id)) continue;
+      const same = t.sh === m.sh ? 0 : 1;
+      const days = Math.abs(new Date(t.d) - new Date(m.d)) / 86400000;
+      const score = same * 100 + days;
+      if (score < bestScore) { bestScore = score; best = t; }
+    }
+    if (best) { used.add(best.id); state.pairs.push({ m: m.id, t: best.id }); }
+  }
+  $('hint').classList.add('show');
+  render();
+  toast(`已生成 ${state.pairs.length} 组建议配对`);
+}
+
+$('target').addEventListener('change', (e) => {
+  state.targetId = e.target.value;
+  state.pairs = [];
+  $('hint').classList.remove('show');
+  render();
+});
+$('range').addEventListener('change', () => toast('切换范围（原型示意）'));
+$('auto').addEventListener('click', autoPair);
+$('clear').addEventListener('click', () => { state.pairs = []; $('hint').classList.remove('show'); render(); });
+$('submit').addEventListener('click', () => {
+  const n = state.pairs.length;
+  toast(`已提交 ${n} 组换班，等待对方确认（原型示意）`);
+});
+$('mineList').addEventListener('click', (e) => {
+  const un = e.target.closest('[data-unpair]');
+  if (un) { const id = Number(un.dataset.unpair); state.pairs = state.pairs.filter(p => p.t !== id); render(); return; }
+  const row = e.target.closest('[data-mine]');
+  if (row) pair(Number(row.dataset.mine));
+});
+$('theirList').addEventListener('click', (e) => {
+  const un = e.target.closest('[data-unpair]');
+  if (un) { const id = Number(un.dataset.unpair); state.pairs = state.pairs.filter(p => p.t !== id); render(); return; }
+  const row = e.target.closest('[data-their]');
+  if (row) pairByTheir(Number(row.dataset.their));
+});
+
+render();
+</script>
+</body>
+</html>
