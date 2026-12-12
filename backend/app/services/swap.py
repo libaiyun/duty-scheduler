@@ -39,6 +39,9 @@ async def create_swap(db: AsyncSession, initiator: Person, target_id: int, pairs
         raise AppError("bad_pairs", "换班班次数量需一致且不可重复", 400)
     initiator_ids = {p.initiator_shift_id for p in pairs}
     target_ids = {p.target_shift_id for p in pairs}
+    # 两侧必须各自不重复且数量相等，否则无法构成一次等量互换
+    if len(target_ids) != len(pairs) or len(initiator_ids) != len(target_ids):
+        raise AppError("bad_pairs", "换班班次数量需一致且不可重复", 400)
     if initiator_ids & target_ids:
         raise AppError("overlap", "双方班次不得重叠", 400)
     for p in pairs:

@@ -1,8 +1,10 @@
 from datetime import date, timedelta, time
 from uuid import uuid4
 
+from sqlalchemy import select
+
 from app.core.security import create_access_token
-from app.models import DutyShift, Person, Room, ShiftDefinition, Station
+from app.models import DutyShift, Person, Room, ShiftDefinition, Station, SwapRequest
 from app.models.enums import Role
 
 
@@ -40,3 +42,59 @@ async def test_swap_confirm_effective(client, session):
     conf = await client.post(f"/api/v1/swaps/{sid}/confirm", headers=_auth(b.id, Role.operator, r.id))
     assert conf.status_code == 200
     assert conf.json()["status"] == "effective"
+
+
+async def _seed_multi(session):
+    """a 有 2 个可换班次，b 有 2 个可换班次，便于构造 M:N 与重复 target。"""
+    st = Station(name=f"台B-{uuid4().hex[:8]}"); session.add(st); await session.flush()
+    r = Room(station_id=st.id, name="短波"); session.add(r); await session.flush()
+    a = Person(room_id=r.id, name="李强", role=Role.operator)
+    b = Person(room_id=r.id, name="王芳", role=Role.operator)
+    session.add_all([a, b]); await session.flush()
+    sh = ShiftDefinition(room_id=r.id, name="早班", start_time=time(0, 0), end_time=time(8, 0), required_count=1)
+    session.add(sh); await session.flush()
+    base = date.today() + timedelta(days=3)
+
+    def mk(d, pid, slot):
+        return DutyShift(room_id=r.id, duty_date=d, shift_def_id=sh.id, slot_index=slot, shift_name="早班",
+                         start_time=time(0, 0), end_time=time(8, 0), required_count=1,
+                         original_person_id=pid, actual_person_id=pid)
+
+    a1 = mk(base, a.id, 0)
+    a2 = mk(base + timedelta(days=1), a.id, 1)
+    b1 = mk(base + timedelta(days=2), b.id, 2)
+    b2 = mk(base + timedelta(days=3), b.id, 3)
+    session.add_all([a1, a2, b1, b2]); await session.flush()
+    return r, a, b, a1, a2, b1, b2
+
+
+async def test_swap_rejects_duplicate_target(client, session):
+    r, a, b, a1, a2, b1, _b2 = await _seed_multi(session)
+    await session.commit()
+    resp = await client.post("/api/v1/swaps", json={
+        "target_id": b.id,
+        "pairs": [
+            {"initiator_shift_id": a1.id, "target_shift_id": b1.id},
+            {"initiator_shift_id": a2.id, "target_shift_id": b1.id},
+        ],
+    }, headers=_auth(a.id, Role.operator, r.id))
+    assert resp.status_code == 400
+    assert resp.json()["detail"]["code"] == "bad_pairs"
+    rows = (await session.execute(
+        select(SwapRequest).where(SwapRequest.initiator_id == a.id)
+    )).scalars().all()
+    assert rows == []
+
+
+async def test_swap_equal_sets_ok(client, session):
+    r, a, b, a1, a2, b1, b2 = await _seed_multi(session)
+    await session.commit()
+    resp = await client.post("/api/v1/swaps", json={
+        "target_id": b.id,
+        "pairs": [
+            {"initiator_shift_id": a1.id, "target_shift_id": b1.id},
+            {"initiator_shift_id": a2.id, "target_shift_id": b2.id},
+        ],
+    }, headers=_auth(a.id, Role.operator, r.id))
+    assert resp.status_code == 201
+    assert resp.json()["status"] == "pending"
