@@ -160,11 +160,23 @@ export interface CoverageOut {
   forced: boolean
 }
 
+export interface SwapShiftBrief {
+  id: number
+  duty_date: string
+  shift_name: string
+  start_time: string
+  end_time: string
+  person_id: number | null
+  person_name: string
+}
+
 export interface SwapOut {
   id: number
   initiator_id: number
   target_id: number
   status: string
+  initiator_shifts: SwapShiftBrief[]
+  target_shifts: SwapShiftBrief[]
 }
 
 export interface SubstituteOut {

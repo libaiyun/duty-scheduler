@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus'
 import { computed, onMounted, ref } from 'vue'
 
 import { api } from '@/api/endpoints'
-import type { CoverageOut, RosterItem, SubstituteOut, SwapOut } from '@/api/types'
+import type { CoverageOut, RosterItem, SubstituteOut, SwapOut, SwapShiftBrief } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -28,6 +28,16 @@ const pendingCovs = computed(() => coverages.value.filter((c) => c.status === 'p
 function shiftLabel(id: number): string {
   const r = allShifts.value.find((x) => x.id === id)
   return r ? `${r.duty_date} ${r.shift_name}` : `班次 #${id}`
+}
+
+function briefLabel(b: SwapShiftBrief): string {
+  return `${dayjs(b.duty_date).format('MM-DD')} ${b.shift_name}`
+}
+function hasSwapDetail(s: SwapOut): boolean {
+  return (s.initiator_shifts?.length ?? 0) > 0 || (s.target_shifts?.length ?? 0) > 0
+}
+function initiatorName(s: SwapOut): string {
+  return s.initiator_shifts?.[0]?.person_name || `#${s.initiator_id}`
 }
 
 const TZ = '+08:00'
@@ -151,9 +161,20 @@ onMounted(load)
           </div>
         </el-card>
         <el-card v-if="pendingSwaps.length" header="换班待确认">
-          <div v-for="s in pendingSwaps" :key="s.id" class="row">
-            <span>换班 #{{ s.id }}（发起人 #{{ s.initiator_id }}）</span>
-            <div>
+          <div v-for="s in pendingSwaps" :key="s.id" class="row swap-row">
+            <div v-if="hasSwapDetail(s)" class="swap-info">
+              <div class="swap-title">{{ initiatorName(s) }} 申请与你互换班次</div>
+              <div class="swap-line">
+                <span class="k">你将接手</span>
+                <span v-for="b in s.initiator_shifts" :key="'in-' + b.id" class="pill incoming">{{ briefLabel(b) }}</span>
+              </div>
+              <div class="swap-line">
+                <span class="k">你将交出</span>
+                <span v-for="b in s.target_shifts" :key="'out-' + b.id" class="pill outgoing">{{ briefLabel(b) }}</span>
+              </div>
+            </div>
+            <span v-else>换班 #{{ s.id }}（发起人 #{{ s.initiator_id }}）</span>
+            <div class="swap-actions">
               <el-button size="small" type="primary" @click="confirmSwap(s.id)">确认</el-button>
               <el-button size="small" @click="rejectSwap(s.id)">拒绝</el-button>
             </div>
@@ -208,4 +229,13 @@ onMounted(load)
 <style scoped>
 .row { display: flex; align-items: center; justify-content: space-between; padding: 8px 0; border-bottom: 1px dashed #ebeef5; }
 .hint { color: #909399; font-size: 12px; }
+.swap-row { align-items: flex-start; flex-wrap: wrap; gap: 8px; }
+.swap-info { flex: 1; min-width: 200px; }
+.swap-title { font-size: 13px; font-weight: 600; color: #303133; }
+.swap-line { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 4px; font-size: 12px; }
+.swap-line .k { color: #909399; flex: none; }
+.pill { padding: 0 6px; border-radius: 3px; font-size: 11px; line-height: 18px; border: 1px solid #e4e7ed; }
+.pill.incoming { background: #dcfce7; border-color: #86efac; color: #166534; }
+.pill.outgoing { background: #dbeafe; border-color: #93c5fd; color: #1e40af; }
+.swap-actions { flex: none; margin-left: auto; }
 </style>
