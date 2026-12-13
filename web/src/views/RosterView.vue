@@ -88,7 +88,7 @@ function gotoToday() { month.value = dayjs().format('YYYY-MM') }
 /** 跳转独立请假页；气泡入口额外带本人原值班班次作为预选 */
 function goLeaveApply(preselect: RosterItem[] = []) {
   const ids = preselect
-    .filter((it) => it.original_person_id === myId.value)
+    .filter((it) => it.original_person_id === myId.value && it.actual_person_id === myId.value)
     .map((it) => it.id)
   router.push({
     name: 'leave-apply',
@@ -101,7 +101,7 @@ function goLeaveApply(preselect: RosterItem[] = []) {
 /** 跳转独立换班页；气泡入口额外带本人原值班班次作为预选 */
 function goSwapApply(preselect: RosterItem[] = []) {
   const ids = preselect
-    .filter((it) => it.original_person_id === myId.value)
+    .filter((it) => it.original_person_id === myId.value && it.actual_person_id === myId.value)
     .map((it) => it.id)
   router.push({
     name: 'swap-apply',

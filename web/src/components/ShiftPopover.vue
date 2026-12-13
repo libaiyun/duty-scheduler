@@ -30,13 +30,8 @@ const formattedDate = computed(() => {
   return dayjs(first.value.duty_date).format('YYYY-MM-DD ddd')
 })
 
-/** 代班/请假只能作用于本人的原值班班次（与后端校验一致） */
-const hasMyOriginalSlot = computed(() =>
-  props.items.some((item) => item.original_person_id === props.myId),
-)
-
-/** 代班还要求班次当前仍由本人实际值班（未换出/代出/顶出） */
-const canSubstitute = computed(() =>
+/** 换班/代班/请假都作用于本人原值班且当前仍实际值班的班次（未换出/代出/顶出） */
+const hasMyActiveSlot = computed(() =>
   props.items.some((item) => item.original_person_id === props.myId && item.actual_person_id === props.myId),
 )
 
@@ -54,13 +49,12 @@ function actionKind(item: RosterItem): string {
 }
 
 const actions = computed(() => {
-  const list: { kind: ShiftAction['kind']; label: string; icon: string }[] = [
-    { kind: 'swap', label: '发起换班', icon: '🔄' },
-  ]
-  if (canSubstitute.value) {
+  const list: { kind: ShiftAction['kind']; label: string; icon: string }[] = []
+  if (hasMyActiveSlot.value) {
+    list.push({ kind: 'swap', label: '发起换班', icon: '🔄' })
     list.push({ kind: 'substitute', label: '找人代班', icon: '↗' })
   }
-  if (props.canRequestLeave && hasMyOriginalSlot.value) {
+  if (props.canRequestLeave && hasMyActiveSlot.value) {
     list.push({ kind: 'leave', label: '请假', icon: '💼' })
   }
   list.push({ kind: 'log', label: '值班日志', icon: '✍️' })
