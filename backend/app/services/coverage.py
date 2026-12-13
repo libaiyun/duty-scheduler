@@ -227,7 +227,8 @@ async def reject(db: AsyncSession, cov: Coverage, actor: Person) -> None:
 
 
 async def reassign(db: AsyncSession, cov: Coverage, assignee_id: int, actor: Person) -> None:
-    if cov.status not in (CoverageStatus.pending, CoverageStatus.rejected, CoverageStatus.revoked):
+    if cov.status not in (CoverageStatus.pending, CoverageStatus.rejected,
+                          CoverageStatus.revoked, CoverageStatus.effective):
         raise AppError("bad_state", "当前状态不可改派", 409)
     ds = await db.get(DutyShift, cov.duty_shift_id)
     if ds is None:
@@ -244,13 +245,36 @@ async def reassign(db: AsyncSession, cov: Coverage, assignee_id: int, actor: Per
         raise AppError("started", "班次已开始，不可改派", 409)
     if await has_time_conflict(db, assignee_id, ds):
         raise AppError("time_conflict", "候选人该时段已有值班/顶班/请假", 409)
+
+    # 已生效顶班：先回退该班次与请假状态，再按新顶班人重新待确认
+    was_effective = cov.status == CoverageStatus.effective
+    old_assignee_id = cov.assignee_id
+    if was_effective:
+        if assignee_id == old_assignee_id:
+            raise AppError("bad_assignee", "改派对象不能与原顶班人相同", 400)
+        ds.actual_person_id = ds.original_person_id
+        ds.status = DutyStatus.leave_pending
+        ds.mark = DutyMark.none
+        ds.coverage_id = None
+        if leave.status == LeaveStatus.approved:
+            leave.status = LeaveStatus.awaiting_coverage
+
     cov.assignee_id = assignee_id
     cov.assigned_by = actor.id
     cov.status = CoverageStatus.pending
     cov.forced = False
     cov.confirmed_at = None
-    log_event(db, cov.leave_request_id, "reassign", actor.id,
-              f"{ds.duty_date} {ds.shift_name} 改派 {person.name}")
+    if was_effective:
+        old = await db.get(Person, old_assignee_id)
+        old_name = old.name if old else ""
+        log_event(db, cov.leave_request_id, "reassign", actor.id,
+                  f"{ds.duty_date} {ds.shift_name} 改派 {person.name}（原 {old_name}）")
+        await notify(db, old_assignee_id, "coverage_revoked", "顶班已改派",
+                     f"{ds.duty_date} {ds.shift_name} 顶班已改派给 {person.name}，无需你再顶班",
+                     "coverage", cov.id)
+    else:
+        log_event(db, cov.leave_request_id, "reassign", actor.id,
+                  f"{ds.duty_date} {ds.shift_name} 改派 {person.name}")
     await notify(db, assignee_id, "coverage_pending", "顶班待确认",
                  f"{ds.duty_date} {ds.shift_name}"
                  f"（{ds.start_time.strftime('%H:%M')}-{ds.end_time.strftime('%H:%M')}）需要你顶班，请确认",

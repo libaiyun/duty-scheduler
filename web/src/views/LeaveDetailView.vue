@@ -27,7 +27,9 @@ const justSubmitted = computed(() => route.query.submitted === '1')
 const status = computed(() => detail.value?.status ?? '')
 const isApplicant = computed(() => detail.value?.person_id === auth.user?.id)
 const isDirector = computed(() => auth.isDirector)
-const canAssign = computed(() => isDirector.value && ['pending', 'awaiting_coverage'].includes(status.value))
+const canAssign = computed(() =>
+  isDirector.value && ['pending', 'awaiting_coverage', 'approved'].includes(status.value),
+)
 const candidateMap = computed(() => new Map(candidates.value.map((c) => [c.duty_shift_id, c])))
 const bulkCandidates = computed<Candidate[]>(() => {
   const map = new Map<number, Candidate>()
@@ -69,9 +71,6 @@ function itemStatus(item: LeaveDetail['items'][number]): {
   if (item.coverage_status === 'rejected') return { text: '被拒绝', type: 'danger' }
   if (item.coverage_status === 'revoked') return { text: '已撤销', type: 'info' }
   return { text: '待确认', type: 'warning' }
-}
-function canOperateItem(item: LeaveDetail['items'][number]): boolean {
-  return !item.started && item.coverage_status !== 'effective'
 }
 
 async function load(): Promise<void> {
@@ -152,6 +151,9 @@ async function reassign(item: LeaveDetail['items'][number]): Promise<void> {
     ElMessage.warning('请先选择新的顶班人')
     return
   }
+  if (item.coverage_status === 'effective') {
+    await ElMessageBox.confirm('改派后原顶班人将被撤销并收到通知，新顶班人需重新确认，确认？', '改派已生效顶班')
+  }
   await run(() => api.reassign(item.coverage_id as number, personId), '已改派')
 }
 
@@ -159,12 +161,6 @@ async function force(item: LeaveDetail['items'][number]): Promise<void> {
   if (!item.coverage_id) return
   await ElMessageBox.confirm('强制生效后顶班立即落地，确认？', '强制生效')
   await run(() => api.forceCoverage(item.coverage_id as number), '已强制生效')
-}
-
-async function revoke(item: LeaveDetail['items'][number]): Promise<void> {
-  if (!item.coverage_id) return
-  await ElMessageBox.confirm('撤销后该班次回到待指派，确认？', '撤销顶班')
-  await run(() => api.revokeCoverage(item.coverage_id as number), '已撤销顶班')
 }
 
 async function withdraw(): Promise<void> {
@@ -244,7 +240,7 @@ onMounted(load)
               </span>
             </div>
           </div>
-          <div v-if="canAssign && canOperateItem(item)" class="shift-ops">
+          <div v-if="canAssign && !item.started" class="shift-ops">
             <el-select v-model="chosen[item.duty_shift_id]" size="small" placeholder="选择顶班人" style="width: 210px">
               <el-option
                 v-for="c in candidateMap.get(item.duty_shift_id)?.candidates ?? []"
@@ -254,16 +250,12 @@ onMounted(load)
                 :disabled="c.conflict"
               />
             </el-select>
-            <el-button v-if="['rejected', 'revoked'].includes(item.coverage_status ?? '')" size="small" type="primary"
-                       :loading="busy" @click="reassign(item)">改派</el-button>
-            <el-button v-else-if="!item.coverage_status" size="small" type="primary"
+            <el-button v-if="!item.coverage_status" size="small" type="primary"
                        :loading="busy" @click="assign(item)">指派</el-button>
+            <el-button v-else size="small" type="primary"
+                       :loading="busy" @click="reassign(item)">改派</el-button>
             <el-button v-if="item.coverage_status === 'pending'" size="small" type="warning"
                        :loading="busy" @click="force(item)">强制生效</el-button>
-            <el-button v-if="item.coverage_status === 'pending'" size="small"
-                       :loading="busy" @click="reassign(item)">改派</el-button>
-            <el-button v-if="item.coverage_status === 'effective'" size="small" type="danger"
-                       :loading="busy" @click="revoke(item)">撤销顶班</el-button>
           </div>
         </div>
 

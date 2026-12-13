@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from app.core.security import create_access_token
 from app.models import DutyShift, Person, Room, ShiftDefinition, Station
-from app.models.enums import PersonStatus, Role
+from app.models.enums import DutyStatus, PersonStatus, Role
 
 
 def _auth(pid, role, room_id):
@@ -229,3 +229,70 @@ async def test_assign_rejects_invalid_candidate(client, session):
         assert resp.status_code == 200
         assert resp.json()["succeeded"] == []
         assert keyword in resp.json()["failed"][0]["reason"]
+
+async def _effective_coverage(client, session, r, op, d, mt, ds):
+    leave = await _make_leave(client, r, op, ds)
+    lid = leave.json()["id"]
+    assign = await client.post(f"/api/v1/leaves/{lid}/coverages/batch-assign", json={
+        "assignments": [{"duty_shift_id": ds.id, "assignee_id": mt.id}],
+    }, headers=_auth(d.id, Role.director, r.id))
+    cov_id = assign.json()["succeeded"][0]
+    conf = await client.post(f"/api/v1/coverages/{cov_id}/confirm",
+                             headers=_auth(mt.id, Role.maintenance, r.id))
+    assert conf.json()["status"] == "effective"
+    return lid, cov_id
+
+
+async def test_reassign_effective_coverage(client, session):
+    r, op, d, mt, ds = await _seed(session)
+    mt2 = Person(room_id=r.id, name="王强", role=Role.maintenance)
+    session.add(mt2); await session.flush(); await session.commit()
+    lid, cov_id = await _effective_coverage(client, session, r, op, d, mt, ds)
+
+    leaves = await client.get("/api/v1/leaves", headers=_auth(d.id, Role.director, r.id))
+    assert next(x for x in leaves.json() if x["id"] == lid)["status"] == "approved"
+
+    cands = await client.get(f"/api/v1/leaves/{lid}/coverage-candidates",
+                             headers=_auth(d.id, Role.director, r.id))
+    group = next(g for g in cands.json() if g["duty_shift_id"] == ds.id)
+    ids = [c["person_id"] for c in group["candidates"]]
+    assert mt.id not in ids
+    assert mt2.id in ids
+
+    resp = await client.patch(f"/api/v1/coverages/{cov_id}/reassign", json={"assignee_id": mt2.id},
+                              headers=_auth(d.id, Role.director, r.id))
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "pending"
+    assert body["assignee_id"] == mt2.id
+    assert body["forced"] is False
+
+    await session.refresh(ds)
+    assert ds.status == DutyStatus.leave_pending
+    assert ds.actual_person_id == op.id
+    assert ds.coverage_id is None
+
+    leaves = await client.get("/api/v1/leaves", headers=_auth(d.id, Role.director, r.id))
+    assert next(x for x in leaves.json() if x["id"] == lid)["status"] == "awaiting_coverage"
+
+    msgs = await client.get("/api/v1/messages", headers=_auth(mt.id, Role.maintenance, r.id))
+    assert any(m["type"] == "coverage_revoked" and m["title"] == "顶班已改派" for m in msgs.json())
+
+    detail = await client.get(f"/api/v1/leaves/{lid}", headers=_auth(d.id, Role.director, r.id))
+    assert any("原 陈磊" in (e.get("note") or "") for e in detail.json()["events"])
+
+
+async def test_reassign_effective_to_same_person_rejected(client, session):
+    r, op, d, mt, ds = await _seed(session)
+    await session.commit()
+    lid, cov_id = await _effective_coverage(client, session, r, op, d, mt, ds)
+
+    resp = await client.patch(f"/api/v1/coverages/{cov_id}/reassign", json={"assignee_id": mt.id},
+                              headers=_auth(d.id, Role.director, r.id))
+    assert resp.status_code == 400
+    assert "不能与原顶班人相同" in resp.json()["detail"]["message"]
+
+    await session.refresh(ds)
+    assert ds.status == DutyStatus.covered
+    leaves = await client.get("/api/v1/leaves", headers=_auth(d.id, Role.director, r.id))
+    assert next(x for x in leaves.json() if x["id"] == lid)["status"] == "approved"

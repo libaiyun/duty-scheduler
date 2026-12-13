@@ -6,7 +6,7 @@ from app.core.deps import get_current_person, require_roles
 from app.core.errors import AppError, not_found
 from app.db.session import get_session
 from app.models import Coverage, DutyShift, LeaveRequest, LeaveRequestItem, Person
-from app.models.enums import Role
+from app.models.enums import CoverageStatus, Role
 from app.schemas.coverage import (
     BatchAssignIn, CandidateOut, CoverageBriefOut, CoverageOut, ReassignIn, ShiftCandidatesOut,
 )
@@ -47,10 +47,13 @@ async def candidates(leave_id: int, db: AsyncSession = Depends(get_session), act
     out = []
     for it in items:
         ds = await db.get(DutyShift, it.duty_shift_id)
-        if ds is None or ds.status.value == "covered" or shift_started(ds):
+        if ds is None or shift_started(ds):
             continue
-        cands = await svc.shift_candidates(db, ds)
         cov = latest.get(ds.id)
+        cands = await svc.shift_candidates(db, ds)
+        # 已生效顶班改派：候选人排除当前顶班人
+        if cov is not None and cov.status == CoverageStatus.effective:
+            cands = [c for c in cands if c["person_id"] != cov.assignee_id]
         brief = None
         if cov is not None:
             brief = CoverageBriefOut(

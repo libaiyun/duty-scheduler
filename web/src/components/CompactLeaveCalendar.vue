@@ -118,7 +118,7 @@ function onClickShift(item: DayShift) {
 <style scoped>
 .calendar {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 6px;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
 }
@@ -136,6 +136,7 @@ function onClickShift(item: DayShift) {
 }
 
 .cell {
+  min-width: 0;
   min-height: 64px;
   background: #fff;
   border: 1px solid #ebeef5;
@@ -144,6 +145,7 @@ function onClickShift(item: DayShift) {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  overflow: hidden;
 }
 
 .cell.outside {
@@ -169,6 +171,7 @@ function onClickShift(item: DayShift) {
   align-items: center;
   gap: 3px;
   width: 100%;
+  min-width: 0;
   padding: 1px 4px;
   border: 1px solid transparent;
   border-left: 3px solid #409eff;
@@ -214,11 +217,15 @@ function onClickShift(item: DayShift) {
 }
 
 .shift-name {
-  flex-shrink: 0;
+  flex-shrink: 1;
   font-weight: 700;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .shift-time {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
