@@ -3,6 +3,7 @@ import dayjs from 'dayjs'
 import { computed } from 'vue'
 
 import type { RosterItem } from '@/api/types'
+import type { HolidayInfo } from '@/composables/useHolidays'
 import { cornerMark, groupByShiftDef, groupHasMe, groupHasPendingLeave } from '@/utils/roster'
 import { hm } from '@/utils/time'
 
@@ -11,6 +12,7 @@ const props = defineProps<{
   items: RosterItem[]
   myId: number
   highlightDate?: string
+  holidays?: Record<string, HolidayInfo>
 }>()
 
 const emit = defineEmits<{
@@ -30,6 +32,10 @@ const days = computed(() =>
 function itemsOf(day: dayjs.Dayjs): RosterItem[] {
   const key = day.format('YYYY-MM-DD')
   return props.items.filter((i) => i.duty_date === key)
+}
+
+function holidayOf(day: dayjs.Dayjs): HolidayInfo | undefined {
+  return props.holidays?.[day.format('YYYY-MM-DD')]
 }
 
 function timeText(group: RosterItem[]): string {
@@ -62,8 +68,13 @@ function onChip(day: dayjs.Dayjs, group: RosterItem[], e: MouseEvent): void {
       }"
     >
       <div class="day-head">
-        <span class="d-num">{{ day.date() }}</span>
+        <span class="d-num" :class="{ 'is-holiday': holidayOf(day)?.type === 'holiday' }">{{ day.date() }}</span>
         <span class="d-wk">周{{ WEEK[day.day()] }}</span>
+        <span v-if="holidayOf(day)" class="day-tag"
+              :class="holidayOf(day)?.type === 'holiday' ? 'off' : 'work'"
+              :title="holidayOf(day)?.type === 'holiday' ? holidayOf(day)?.name : `调休上班 · ${holidayOf(day)?.name}`">
+          {{ holidayOf(day)?.type === 'holiday' ? '休' : '班' }}
+        </span>
         <span v-if="day.isSame(today, 'day')" class="today-badge">今天</span>
       </div>
 
@@ -143,6 +154,31 @@ function onChip(day: dayjs.Dayjs, group: RosterItem[], e: MouseEvent): void {
 .d-wk {
   font-size: 11px;
   color: #909399;
+}
+
+.d-num.is-holiday {
+  color: #f56c6c;
+}
+
+.day-tag {
+  font-size: 9px;
+  line-height: 13px;
+  padding: 0 3px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+  align-self: center;
+}
+
+.day-tag.off {
+  color: #f56c6c;
+  background: #fef0f0;
+  border-color: #fbc4c4;
+}
+
+.day-tag.work {
+  color: #409eff;
+  background: #ecf5ff;
+  border-color: #b3d8ff;
 }
 .today-badge {
   font-size: 10px;

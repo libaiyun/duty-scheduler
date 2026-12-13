@@ -3,6 +3,7 @@ import dayjs from 'dayjs'
 import { computed } from 'vue'
 
 import type { RosterItem } from '@/api/types'
+import type { HolidayInfo } from '@/composables/useHolidays'
 import { cornerMark, groupByShiftDef, groupHasMe, groupHasPendingLeave } from '@/utils/roster'
 import { hm } from '@/utils/time'
 
@@ -12,6 +13,7 @@ const props = defineProps<{
   myId: number
   monthStart: dayjs.Dayjs
   highlightedKeys: Set<string>
+  holiday?: HolidayInfo
 }>()
 
 const emit = defineEmits<{
@@ -63,7 +65,12 @@ function onChipClick(group: RosterItem[], e?: MouseEvent): void {
     weekend: isWeekend,
   }" :data-date="day.format('YYYY-MM-DD')">
     <div class="date-row">
-      <span class="date-num">{{ day.date() }}</span>
+      <span class="date-num" :class="{ 'is-holiday': holiday?.type === 'holiday' }">{{ day.date() }}</span>
+      <span v-if="holiday" class="day-tag"
+            :class="holiday.type === 'holiday' ? 'off' : 'work'"
+            :title="holiday.type === 'holiday' ? holiday.name : `调休上班 · ${holiday.name}`">
+        {{ holiday.type === 'holiday' ? '休' : '班' }}
+      </span>
       <span v-if="isToday" class="today-badge">今天</span>
     </div>
 
@@ -126,6 +133,31 @@ function onChipClick(group: RosterItem[], e?: MouseEvent): void {
 
 .cell.weekend .date-num {
   color: #f56c6c;
+}
+
+.date-num.is-holiday {
+  color: #f56c6c;
+  font-weight: 700;
+}
+
+.day-tag {
+  font-size: 9px;
+  line-height: 13px;
+  padding: 0 3px;
+  border-radius: 3px;
+  border: 1px solid transparent;
+}
+
+.day-tag.off {
+  color: #f56c6c;
+  background: #fef0f0;
+  border-color: #fbc4c4;
+}
+
+.day-tag.work {
+  color: #409eff;
+  background: #ecf5ff;
+  border-color: #b3d8ff;
 }
 
 .today-badge {

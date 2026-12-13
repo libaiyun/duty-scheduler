@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import dayjs from 'dayjs'
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import type { RosterItem } from '@/api/types'
+import { ensureHolidayYears, useHolidayTable, type HolidayInfo } from '@/composables/useHolidays'
 import RosterCell from './RosterCell.vue'
 import RosterDayList from './RosterDayList.vue'
 
@@ -41,6 +42,19 @@ function itemsOf(day: dayjs.Dayjs): RosterItem[] {
   return props.items.filter((i) => i.duty_date === key)
 }
 
+const holidays = useHolidayTable()
+
+/** 日历网格可能跨年，按覆盖到的年份预取节假日 */
+const visibleYears = computed(() => {
+  const flat = weeks.value.flat()
+  return [flat[0].year(), flat[flat.length - 1].year()]
+})
+watch(visibleYears, (years) => { void ensureHolidayYears(years) }, { immediate: true })
+
+function holidayOf(day: dayjs.Dayjs): HolidayInfo | undefined {
+  return holidays.value[day.format('YYYY-MM-DD')]
+}
+
 function onShiftClick(day: dayjs.Dayjs, group: { items: RosterItem[]; shiftDefId: number; originalEvent?: MouseEvent }): void {
   emit('shift-click', {
     items: group.items,
@@ -58,6 +72,7 @@ function onShiftClick(day: dayjs.Dayjs, group: { items: RosterItem[]; shiftDefId
     :items="items"
     :my-id="myId"
     :highlight-date="highlightDate"
+    :holidays="holidays"
     @shift-click="emit('shift-click', $event)"
   />
   <div v-else class="calendar">
@@ -75,6 +90,7 @@ function onShiftClick(day: dayjs.Dayjs, group: { items: RosterItem[]; shiftDefId
         :my-id="myId"
         :month-start="monthStart"
         :highlighted-keys="highlightedKeys"
+        :holiday="holidayOf(day)"
         @shift-click="(g) => onShiftClick(day, g)"
       />
     </template>
