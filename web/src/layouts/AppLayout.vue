@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import { useAuthStore } from '@/stores/auth'
@@ -7,7 +7,13 @@ import { useAuthStore } from '@/stores/auth'
 const auth = useAuthStore()
 const router = useRouter()
 const route = useRoute()
-const collapsed = ref(false)
+const isMobile = ref(window.innerWidth < 768)
+const collapsed = ref(isMobile.value) // 窄屏默认收起侧边栏，避免遮挡内容
+
+function onResize(): void { isMobile.value = window.innerWidth < 768 }
+function onMenuSelect(): void { if (isMobile.value) collapsed.value = true }
+onMounted(() => window.addEventListener('resize', onResize))
+onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 
 const roleLabel: Record<string, string> = {
   operator: '值机员', maintenance: '检修班', director: '机房主任', admin: '管理员',
@@ -64,10 +70,11 @@ function logout(): void {
   <el-container class="layout">
     <el-aside v-if="!collapsed" class="aside" width="200px">
       <div class="brand">值班管理</div>
-      <el-menu :default-active="route.path" router background-color="#1f2d3d" text-color="#cfd8e3" active-text-color="#409eff">
+      <el-menu :default-active="route.path" router background-color="#1f2d3d" text-color="#cfd8e3" active-text-color="#409eff" @select="onMenuSelect">
         <el-menu-item v-for="item in menus" :key="item.path" :index="item.path">{{ item.label }}</el-menu-item>
       </el-menu>
     </el-aside>
+    <div v-if="isMobile && !collapsed" class="mask" @click="collapsed = true" />
     <el-container>
       <el-header class="header">
         <div class="left">
@@ -96,6 +103,7 @@ function logout(): void {
 .title { font-weight: 600; }
 .right { display: flex; align-items: center; gap: 8px; }
 .who { color: #606266; font-size: 13px; }
+.mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.3); z-index: 5; }
 @media (max-width: 768px) {
   .aside { position: fixed; z-index: 10; height: 100%; }
   .who { display: none; }
