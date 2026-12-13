@@ -10,6 +10,7 @@ import RosterCalendar from '@/components/RosterCalendar.vue'
 import ShiftPopover from '@/components/ShiftPopover.vue'
 import type { ShiftAction } from '@/components/ShiftPopover.vue'
 import SubstituteDialog from '@/components/SubstituteDialog.vue'
+import ConflictDialog from '@/components/ConflictDialog.vue'
 import { useAuthStore } from '@/stores/auth'
 
 // ============== AUTH ==============
@@ -30,6 +31,7 @@ const popoverStyle = ref<Record<string, string>>({})
 
 // ============== DIALOGS ==============
 const subDialogVisible = ref(false)
+const conflictDialogVisible = ref(false)
 const subGroup = ref<RosterItem[]>([])
 const persons = ref<{ id: number; name: string }[]>([])
 
@@ -149,9 +151,6 @@ function onPopoverAction(action: ShiftAction) {
     case 'leave':
       goLeaveApply(popoverGroup.value)
       break
-    case 'log':
-      ElMessage.info('值班日志入口')
-      break
   }
 }
 
@@ -184,6 +183,7 @@ async function exportRoster() {
     a.download = filename
     a.click()
     URL.revokeObjectURL(url)
+    ElMessage.success('值班表已导出')
   } catch {
     /* axios 拦截器统一提示 */
   } finally {
@@ -244,8 +244,8 @@ onBeforeUnmount(() => {
         <el-button v-if="auth.isDirector" size="small" type="success" @click="extendRoster">
           ↻ 续展 90 天
         </el-button>
-        <el-button v-if="auth.isDirector && conflictCount > 0" size="small" type="warning">
-          ⚠ 冲突 {{ conflictCount }}
+        <el-button v-if="auth.isDirector && conflictCount > 0" size="small" type="warning" @click="conflictDialogVisible = true">
+          ⚠ 处理冲突 {{ conflictCount }}
         </el-button>
       </div>
     </div>
@@ -289,6 +289,7 @@ onBeforeUnmount(() => {
       :persons="persons"
       @submitted="load"
     />
+    <ConflictDialog v-model:visible="conflictDialogVisible" @resolved="load" />
   </div>
 </template>
 

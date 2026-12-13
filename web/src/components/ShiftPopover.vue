@@ -8,7 +8,6 @@ export type ShiftAction =
   | { kind: 'swap' }
   | { kind: 'substitute' }
   | { kind: 'leave' }
-  | { kind: 'log' }
 
 const props = defineProps<{
   visible: boolean
@@ -30,8 +29,18 @@ const formattedDate = computed(() => {
   return dayjs(first.value.duty_date).format('YYYY-MM-DD ddd')
 })
 
-/** 换班/代班/请假都作用于本人原值班且当前仍实际值班的班次（未换出/代出/顶出） */
+/** 班次是否已结束（过去的班不再允许换班/代班/请假） */
+const isPast = computed(() => {
+  if (!first.value) return false
+  const f = first.value
+  let end = dayjs(`${f.duty_date} ${f.end_time}`)
+  if (f.end_time <= f.start_time) end = end.add(1, 'day')
+  return end.isBefore(dayjs())
+})
+
+/** 换班/代班/请假都作用于本人原值班且当前仍实际值班、且未结束的班次 */
 const hasMyActiveSlot = computed(() =>
+  !isPast.value &&
   props.items.some((item) => item.original_person_id === props.myId && item.actual_person_id === props.myId),
 )
 
@@ -57,7 +66,6 @@ const actions = computed(() => {
   if (props.canRequestLeave && hasMyActiveSlot.value) {
     list.push({ kind: 'leave', label: '请假', icon: '💼' })
   }
-  list.push({ kind: 'log', label: '值班日志', icon: '✍️' })
   return list
 })
 
@@ -93,7 +101,7 @@ function onAction(kind: ShiftAction['kind']): void {
 
     <div class="divider" />
 
-    <div class="actions">
+    <div v-if="actions.length" class="actions">
       <button v-for="a in actions" :key="a.kind" class="action-btn" @click="onAction(a.kind)">
         <span class="action-icon">{{ a.icon }}</span>
         <span class="action-label">{{ a.label }}</span>
