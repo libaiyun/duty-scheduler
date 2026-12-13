@@ -3,7 +3,7 @@ from uuid import uuid4
 
 from app.core.security import create_access_token
 from app.models import DutyShift, Person, Room, ShiftDefinition, Station
-from app.models.enums import Role
+from app.models.enums import PersonStatus, Role
 
 
 def _auth(pid, role, room_id):
@@ -94,3 +94,62 @@ async def test_reassign_reuses_rejected_row(client, session):
     }, headers=_auth(d.id, Role.director, r.id))
     assert again.status_code == 200
     assert again.json()["succeeded"] == [cov_id]
+
+
+async def test_reassign_revoked_coverage(client, session):
+    r, op, d, mt, ds = await _seed(session)
+    mt2 = Person(room_id=r.id, name="王强", role=Role.maintenance)
+    session.add(mt2); await session.flush(); await session.commit()
+    leave = await _make_leave(client, r, op, ds)
+    lid = leave.json()["id"]
+    assign = await client.post(f"/api/v1/leaves/{lid}/coverages/batch-assign", json={
+        "assignments": [{"duty_shift_id": ds.id, "assignee_id": mt.id}],
+    }, headers=_auth(d.id, Role.director, r.id))
+    cov_id = assign.json()["succeeded"][0]
+    await client.post(f"/api/v1/coverages/{cov_id}/confirm", headers=_auth(mt.id, Role.maintenance, r.id))
+    revoked = await client.post(f"/api/v1/coverages/{cov_id}/revoke", headers=_auth(d.id, Role.director, r.id))
+    assert revoked.status_code == 200
+    assert revoked.json()["status"] == "revoked"
+
+    resp = await client.patch(f"/api/v1/coverages/{cov_id}/reassign", json={"assignee_id": mt2.id},
+                              headers=_auth(d.id, Role.director, r.id))
+    assert resp.status_code == 200
+    assert resp.json()["id"] == cov_id
+    assert resp.json()["status"] == "pending"
+    assert resp.json()["assignee_id"] == mt2.id
+
+
+async def test_reassign_blocked_while_withdraw_pending(client, session):
+    r, op, d, mt, ds = await _seed(session)
+    await session.commit()
+    leave = await _make_leave(client, r, op, ds)
+    lid = leave.json()["id"]
+    assign = await client.post(f"/api/v1/leaves/{lid}/coverages/batch-assign", json={
+        "assignments": [{"duty_shift_id": ds.id, "assignee_id": mt.id}],
+    }, headers=_auth(d.id, Role.director, r.id))
+    cov_id = assign.json()["succeeded"][0]
+    req = await client.post(f"/api/v1/leaves/{lid}/withdraw", headers=_auth(op.id, Role.operator, r.id))
+    assert req.json()["status"] == "withdraw_pending"
+
+    resp = await client.patch(f"/api/v1/coverages/{cov_id}/reassign", json={"assignee_id": mt.id},
+                              headers=_auth(d.id, Role.director, r.id))
+    assert resp.status_code == 409
+    assert "撤回申请处理中" in resp.json()["detail"]["message"]
+
+
+async def test_assign_rejects_invalid_candidate(client, session):
+    r, op, d, mt, ds = await _seed(session)
+    st2 = Station(name=f"台B-{uuid4().hex[:8]}"); session.add(st2); await session.flush()
+    r2 = Room(station_id=st2.id, name="短波"); session.add(r2); await session.flush()
+    outsider = Person(room_id=r2.id, name="外机房", role=Role.maintenance, status=PersonStatus.active)
+    session.add(outsider); await session.commit()
+    leave = await _make_leave(client, r, op, ds)
+    lid = leave.json()["id"]
+
+    for pid, keyword in ((outsider.id, "本机房"), (op.id, "本机房")):
+        resp = await client.post(f"/api/v1/leaves/{lid}/coverages/batch-assign", json={
+            "assignments": [{"duty_shift_id": ds.id, "assignee_id": pid}],
+        }, headers=_auth(d.id, Role.director, r.id))
+        assert resp.status_code == 200
+        assert resp.json()["succeeded"] == []
+        assert keyword in resp.json()["failed"][0]["reason"]

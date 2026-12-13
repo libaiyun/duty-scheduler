@@ -114,7 +114,8 @@ async function assignAll(): Promise<void> {
     return
   }
   const assignments = (detail.value?.items ?? [])
-    .filter((i) => !i.started && !i.coverage_id)
+    .filter((i) => !i.started
+      && (!i.coverage_id || ['rejected', 'revoked'].includes(i.coverage_status ?? '')))
     .map((i) => ({ duty_shift_id: i.duty_shift_id, assignee_id: bulkAssignee.value as number }))
   if (!assignments.length) {
     ElMessage.info('没有待指派的班次')
@@ -234,7 +235,7 @@ onMounted(load)
                 :disabled="c.conflict"
               />
             </el-select>
-            <el-button v-if="item.coverage_status === 'rejected'" size="small" type="primary"
+            <el-button v-if="['rejected', 'revoked'].includes(item.coverage_status ?? '')" size="small" type="primary"
                        :loading="busy" @click="reassign(item)">改派</el-button>
             <el-button v-else-if="!item.coverage_status" size="small" type="primary"
                        :loading="busy" @click="assign(item)">指派</el-button>
@@ -295,7 +296,8 @@ onMounted(load)
               </template>
             </template>
             <span v-if="status === 'approved'" class="hint">全部班次已顶班</span>
-            <span v-else-if="pendingCount > 0 && !canAssign" class="hint">还剩 {{ pendingCount }} 个班次待指派</span>
+            <span v-else-if="['pending', 'awaiting_coverage'].includes(status) && pendingCount > 0 && !canAssign"
+                  class="hint">还剩 {{ pendingCount }} 个班次待指派</span>
           </div>
         </el-card>
 

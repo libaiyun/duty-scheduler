@@ -94,6 +94,15 @@ async def _land(db: AsyncSession, cov: Coverage, ds: DutyShift, leave: LeaveRequ
     return await _finalize_if_done(db, leave, approved_by=cov.assigned_by)
 
 
+async def _validated_assignee(db: AsyncSession, leave: LeaveRequest, assignee_id: int) -> Person:
+    person = await db.get(Person, assignee_id)
+    if (person is None or person.room_id != leave.room_id
+            or person.status != PersonStatus.active or person.role == Role.operator
+            or person.id == leave.person_id):
+        raise AppError("invalid_assignee", "顶班人必须是本机房在职非值机人员", 400)
+    return person
+
+
 async def assign_one(db: AsyncSession, leave: LeaveRequest, ds: DutyShift, assignee_id: int,
                      actor: Person, forced: bool = False) -> Coverage:
     if leave.status not in (LeaveStatus.pending, LeaveStatus.awaiting_coverage):
@@ -106,6 +115,7 @@ async def assign_one(db: AsyncSession, leave: LeaveRequest, ds: DutyShift, assig
     )).scalar_one_or_none()
     if belongs is None:
         raise AppError("not_in_leave", "该班次不属于此请假单", 400)
+    assignee = await _validated_assignee(db, leave, assignee_id)
     if shift_started(ds):
         raise AppError("started", "班次已开始，不可指派顶班", 409)
     if await has_time_conflict(db, assignee_id, ds):
@@ -143,8 +153,7 @@ async def assign_one(db: AsyncSession, leave: LeaveRequest, ds: DutyShift, assig
     ds.leave_request_id = leave.id
     leave.status = LeaveStatus.awaiting_coverage
 
-    assignee = await db.get(Person, assignee_id)
-    name = assignee.name if assignee else ""
+    name = assignee.name
     log_event(db, leave.id, "assign", actor.id, f"{ds.duty_date} {ds.shift_name} 指派 {name}")
     if forced:
         await _land(db, cov, ds, leave)
@@ -214,11 +223,19 @@ async def reject(db: AsyncSession, cov: Coverage, actor: Person) -> None:
 
 
 async def reassign(db: AsyncSession, cov: Coverage, assignee_id: int, actor: Person) -> None:
-    if cov.status not in (CoverageStatus.pending, CoverageStatus.rejected):
+    if cov.status not in (CoverageStatus.pending, CoverageStatus.rejected, CoverageStatus.revoked):
         raise AppError("bad_state", "当前状态不可改派", 409)
     ds = await db.get(DutyShift, cov.duty_shift_id)
     if ds is None:
         raise AppError("not_found", "班次不存在", 404)
+    leave = await db.get(LeaveRequest, cov.leave_request_id)
+    if leave is None:
+        raise AppError("not_found", "请假单不存在", 404)
+    if leave.status == LeaveStatus.withdraw_pending:
+        raise AppError("bad_state", "撤回申请处理中，暂不可改派", 409)
+    if leave.status not in (LeaveStatus.pending, LeaveStatus.awaiting_coverage, LeaveStatus.approved):
+        raise AppError("bad_state", "当前请假状态不可改派", 409)
+    person = await _validated_assignee(db, leave, assignee_id)
     if shift_started(ds):
         raise AppError("started", "班次已开始，不可改派", 409)
     if await has_time_conflict(db, assignee_id, ds):
@@ -227,9 +244,8 @@ async def reassign(db: AsyncSession, cov: Coverage, assignee_id: int, actor: Per
     cov.status = CoverageStatus.pending
     cov.forced = False
     cov.confirmed_at = None
-    person = await db.get(Person, assignee_id)
     log_event(db, cov.leave_request_id, "reassign", actor.id,
-              f"{ds.duty_date} {ds.shift_name} 改派 {person.name if person else ''}")
+              f"{ds.duty_date} {ds.shift_name} 改派 {person.name}")
     await notify(db, assignee_id, "coverage_pending", "顶班待确认",
                  f"{ds.duty_date} {ds.shift_name}"
                  f"（{ds.start_time.strftime('%H:%M')}-{ds.end_time.strftime('%H:%M')}）需要你顶班，请确认",

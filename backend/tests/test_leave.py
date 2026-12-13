@@ -1,9 +1,12 @@
 from datetime import date, timedelta, time
 from uuid import uuid4
 
+from sqlalchemy import select
+
 from app.core.security import create_access_token
-from app.models import DutyShift, Person, Room, ShiftDefinition, Station
+from app.models import DutyShift, LeaveEvent, Person, Room, ShiftDefinition, Station
 from app.models.enums import Role
+from app.services.leave import log_event
 
 
 def _auth(pid, role, room_id):
@@ -190,3 +193,19 @@ async def test_unread_count(client, session):
                             headers=_auth(d.id, Role.director, r.id))
     assert resp.status_code == 200
     assert resp.json()["count"] >= 1
+
+
+async def test_event_note_truncated(client, session):
+    r, op, ds = await _seed_shift(session)
+    await session.commit()
+    created = await client.post("/api/v1/leaves", json={
+        "leave_type": "病假", "reason": "发烧", "shift_ids": [ds.id],
+    }, headers=_auth(op.id, Role.operator, r.id))
+    lid = created.json()["id"]
+    log_event(session, lid, "withdraw_agree", None, "未回退：" + "班次、" * 100)
+    await session.commit()
+    row = (await session.execute(
+        select(LeaveEvent).where(LeaveEvent.leave_id == lid, LeaveEvent.type == "withdraw_agree")
+    )).scalars().first()
+    assert row is not None
+    assert len(row.note) == 200

@@ -63,6 +63,8 @@ def _skip_reason(ds: DutyShift, blocked: set[int], pending_changes: set[int]) ->
 
 def log_event(db: AsyncSession, leave_id: int, type_: str,
               actor_id: int | None = None, note: str | None = None) -> None:
+    if note is not None and len(note) > 200:
+        note = note[:200]
     db.add(LeaveEvent(leave_id=leave_id, type=type_, actor_id=actor_id, note=note))
 
 
