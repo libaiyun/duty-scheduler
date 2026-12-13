@@ -417,6 +417,8 @@ onMounted(() => {
             :theirs="theirsSorted"
             :target-name="targetName"
             :warnings="sameDayWarnings"
+            :items="items"
+            :my-id="myId"
           />
         </template>
 
