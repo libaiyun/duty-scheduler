@@ -9,12 +9,30 @@ from app.models import (
     DutyShift, LeaveRequest, LeaveRequestItem, Person, SubstituteRequest, SwapItem, SwapRequest,
 )
 from app.models.enums import (
-    DutyMark, DutyStatus, LeaveStatus, Role, SubstituteStatus, SwapStatus,
+    DutyMark, DutyStatus, LeaveStatus, PersonStatus, Role, SubstituteStatus, SwapStatus,
 )
 from app.services.coverage import has_time_conflict
 from app.services.leave import notify
 
 TZ = ZoneInfo("Asia/Shanghai")
+
+
+async def substitute_candidates(db: AsyncSession, requester: Person, shift_ids: list[int]) -> list[dict]:
+    shifts = (await db.execute(select(DutyShift).where(
+        DutyShift.id.in_(shift_ids), DutyShift.room_id == requester.room_id,
+    ))).scalars().all()
+    persons = (await db.execute(select(Person).where(
+        Person.room_id == requester.room_id, Person.status == PersonStatus.active,
+    ))).scalars().all()
+    out = []
+    for p in persons:
+        conflict = False
+        for ds in shifts:
+            if await has_time_conflict(db, p.id, ds):
+                conflict = True
+                break
+        out.append({"person_id": p.id, "name": p.name, "conflict": conflict})
+    return out
 
 
 async def create_substitute(db: AsyncSession, requester: Person, substitute_id: int, duty_shift_id: int) -> SubstituteRequest:

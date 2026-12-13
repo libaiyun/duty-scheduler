@@ -14,3 +14,9 @@ class SubstituteOut(BaseModel):
     status: str
 
     model_config = {"from_attributes": True}
+
+
+class SubstituteCandidateOut(BaseModel):
+    person_id: int
+    name: str
+    conflict: bool

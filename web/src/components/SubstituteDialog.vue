@@ -30,10 +30,23 @@ const dialogVisible = computed({
 
 const subId = ref<number | null>(null)
 const done = ref(false)
+const conflicts = ref<Record<number, boolean>>({})
 const subName = computed(() => props.persons.find((p) => p.id === subId.value)?.name ?? '对方')
 
+async function loadAvailability() {
+  conflicts.value = {}
+  const ids = props.shiftGroup.map((it) => it.id)
+  if (!ids.length) return
+  try {
+    const list = await api.substituteAvailability(ids)
+    const m: Record<number, boolean> = {}
+    for (const c of list) m[c.person_id] = c.conflict
+    conflicts.value = m
+  } catch { /* 可用性加载失败不阻塞，提交时仍由后端校验 */ }
+}
+
 watch(() => props.visible, (v) => {
-  if (v) { subId.value = null; done.value = false }
+  if (v) { subId.value = null; done.value = false; void loadAvailability() }
 })
 
 async function submit() {
@@ -69,8 +82,9 @@ function goChanges() {
 
       <div style="font-size:12px;color:#606266;margin:12px 0 6px">代班人（同机房活跃人员）：</div>
       <el-radio-group v-model="subId" style="display:flex;flex-wrap:wrap;gap:6px">
-        <el-radio-button v-for="p in persons" :key="p.id" :value="p.id" size="small">
-          {{ p.name }}
+        <el-radio-button v-for="p in persons" :key="p.id" :value="p.id" size="small"
+                         :disabled="conflicts[p.id]" :title="conflicts[p.id] ? '该时段已有值班/顶班/请假' : ''">
+          {{ p.name }}{{ conflicts[p.id] ? '（有班）' : '' }}
         </el-radio-button>
       </el-radio-group>
       <div v-if="!persons.length" style="font-size:12px;color:#909399">暂无可用人员</div>

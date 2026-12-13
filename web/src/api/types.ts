@@ -187,6 +187,12 @@ export interface SubstituteOut {
   status: string
 }
 
+export interface SubstituteCandidate {
+  person_id: number
+  name: string
+  conflict: boolean
+}
+
 export interface DutyLogOut {
   id: number
   duty_shift_id: number

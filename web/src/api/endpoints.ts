@@ -1,7 +1,7 @@
 import http from './client'
 import type {
   AttendanceOut, CoverageOut, DashboardOut, DutyLogOut, LeaveOption, LeaveOut, MessageOut,
-  PersonOut, RosterItem, ShiftCandidates, ShiftOut, SubstituteOut, SwapOut,
+  PersonOut, RosterItem, ShiftCandidates, ShiftOut, SubstituteCandidate, SubstituteOut, SwapOut,
   TemplateIn, TemplateOut, TemplateVersionOut, TokenOut, VersionCreateIn,
 } from './types'
 
@@ -68,6 +68,8 @@ export const api = {
   confirmSubstitute: (id: number) => http.post<SubstituteOut>(`/substitutes/${id}/confirm`).then((r) => r.data),
   rejectSubstitute: (id: number) => http.post<SubstituteOut>(`/substitutes/${id}/reject`).then((r) => r.data),
   cancelSubstitute: (id: number) => http.post<SubstituteOut>(`/substitutes/${id}/cancel`).then((r) => r.data),
+  substituteAvailability: (shiftIds: number[]) =>
+    http.get<SubstituteCandidate[]>('/substitutes/availability', { params: { shift_ids: shiftIds.join(',') } }).then((r) => r.data),
 
   dutyLogs: (params: { room_id?: number; from?: string; to?: string }) =>
     http.get<DutyLogOut[]>('/duty-logs', { params: { room_id: params.room_id, date_from: params.from, date_to: params.to } }).then((r) => r.data),

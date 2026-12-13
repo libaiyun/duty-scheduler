@@ -7,7 +7,7 @@ from app.core.errors import not_found
 from app.db.session import get_session
 from app.models import Person, SubstituteRequest
 from app.models.enums import Role
-from app.schemas.substitute import SubstituteCreateIn, SubstituteOut
+from app.schemas.substitute import SubstituteCandidateOut, SubstituteCreateIn, SubstituteOut
 from app.services import substitute as svc
 
 router = APIRouter(prefix="/substitutes", tags=["substitutes"])
@@ -26,6 +26,12 @@ async def list_all(db: AsyncSession = Depends(get_session), actor: Person = Depe
     if actor.role != Role.admin:
         stmt = stmt.where(SubstituteRequest.room_id == actor.room_id)
     return (await db.execute(stmt)).scalars().all()
+
+
+@router.get("/availability", response_model=list[SubstituteCandidateOut])
+async def availability(shift_ids: str, db: AsyncSession = Depends(get_session), actor: Person = Depends(get_current_person)):
+    ids = [int(x) for x in shift_ids.split(",") if x.strip()]
+    return await svc.substitute_candidates(db, actor, ids)
 
 
 async def _get(db, rid):
