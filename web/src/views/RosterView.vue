@@ -135,11 +135,17 @@ function onPopoverAction(action: ShiftAction) {
     case 'swap':
       goSwapApply(popoverGroup.value)
       break
-    case 'substitute':
-      subGroup.value = popoverGroup.value
+    case 'substitute': {
+      const mine = popoverGroup.value.filter((it) => it.original_person_id === myId.value)
+      if (!mine.length) {
+        ElMessage.warning('只能对自己的原值班班次发起代班')
+        break
+      }
+      subGroup.value = mine
       subDialogVisible.value = true
       loadPersons()
       break
+    }
     case 'leave':
       goLeaveApply(popoverGroup.value)
       break
