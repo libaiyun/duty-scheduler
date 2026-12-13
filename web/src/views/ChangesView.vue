@@ -27,7 +27,7 @@ const pendingCovs = computed(() => coverages.value.filter((c) => c.status === 'p
 
 function shiftLabel(id: number): string {
   const r = allShifts.value.find((x) => x.id === id)
-  return r ? `${r.duty_date} ${r.shift_name}` : `班次 #${id}`
+  return r ? `${r.duty_date} ${r.shift_name}` : '未知班次'
 }
 
 function briefLabel(b: SwapShiftBrief): string {
@@ -37,7 +37,22 @@ function hasSwapDetail(s: SwapOut): boolean {
   return (s.initiator_shifts?.length ?? 0) > 0 || (s.target_shifts?.length ?? 0) > 0
 }
 function initiatorName(s: SwapOut): string {
-  return s.initiator_shifts?.[0]?.person_name || `#${s.initiator_id}`
+  return s.initiator_shifts?.[0]?.person_name || '对方'
+}
+function targetName(s: SwapOut): string {
+  return s.target_shifts?.[0]?.person_name || '对方'
+}
+
+type TagType = 'success' | 'info' | 'warning' | 'danger'
+const SWAP_STATUS: Record<string, { text: string; type: TagType }> = {
+  pending: { text: '待对方确认', type: 'warning' },
+  effective: { text: '已生效', type: 'success' },
+  rejected: { text: '已拒绝', type: 'danger' },
+  director_rejected: { text: '已驳回', type: 'danger' },
+  cancelled: { text: '已取消', type: 'info' },
+}
+function swapStatus(s: SwapOut): { text: string; type: TagType } {
+  return SWAP_STATUS[s.status] ?? { text: '未知状态', type: 'info' }
 }
 
 const TZ = '+08:00'
@@ -153,7 +168,7 @@ onMounted(load)
       <el-tab-pane label="待我确认" name="pending">
         <el-card v-if="pendingCovs.length" header="顶班待确认">
           <div v-for="c in pendingCovs" :key="c.id" class="row">
-            <span>顶班 #{{ c.id }} · {{ shiftLabel(c.duty_shift_id) }}</span>
+            <span>{{ shiftLabel(c.duty_shift_id) }} · 顶班</span>
             <div>
               <el-button size="small" type="primary" :loading="busy" @click="confirmCov(c.id)">确认</el-button>
               <el-button size="small" :disabled="busy" @click="rejectCov(c.id)">拒绝</el-button>
@@ -173,7 +188,9 @@ onMounted(load)
                 <span v-for="b in s.target_shifts" :key="'out-' + b.id" class="pill outgoing">{{ briefLabel(b) }}</span>
               </div>
             </div>
-            <span v-else>换班 #{{ s.id }}（发起人 #{{ s.initiator_id }}）</span>
+            <div v-else class="swap-info">
+              <div class="swap-title">你收到一条换班申请</div>
+            </div>
             <div class="swap-actions">
               <el-button size="small" type="primary" @click="confirmSwap(s.id)">确认</el-button>
               <el-button size="small" @click="rejectSwap(s.id)">拒绝</el-button>
@@ -182,7 +199,7 @@ onMounted(load)
         </el-card>
         <el-card v-if="pendingSubs.length" header="代班待确认" style="margin-top: 12px">
           <div v-for="s in pendingSubs" :key="s.id" class="row">
-            <span>代班 #{{ s.id }}（班次 #{{ s.duty_shift_id }}）</span>
+            <span>{{ shiftLabel(s.duty_shift_id) }} · 代班</span>
             <div>
               <el-button size="small" type="primary" :loading="busy" @click="confirmSub(s.id)">确认</el-button>
               <el-button size="small" @click="rejectSub(s.id)">拒绝</el-button>
@@ -194,9 +211,28 @@ onMounted(load)
 
       <el-tab-pane label="我的申请" name="mine">
         <el-card header="我发起的换班">
-          <div v-for="s in otherSwaps" :key="s.id" class="row">
-            <span>换班 #{{ s.id }} · {{ s.status }}</span>
-            <div>
+          <div v-for="s in otherSwaps" :key="s.id" class="row swap-row">
+            <div v-if="hasSwapDetail(s)" class="swap-info">
+              <div class="swap-title">
+                与 {{ targetName(s) }} 的换班
+                <el-tag size="small" :type="swapStatus(s).type" class="status-tag">{{ swapStatus(s).text }}</el-tag>
+              </div>
+              <div class="swap-line">
+                <span class="k">我交出</span>
+                <span v-for="b in s.initiator_shifts" :key="'out-' + b.id" class="pill outgoing">{{ briefLabel(b) }}</span>
+              </div>
+              <div class="swap-line">
+                <span class="k">我接手</span>
+                <span v-for="b in s.target_shifts" :key="'in-' + b.id" class="pill incoming">{{ briefLabel(b) }}</span>
+              </div>
+            </div>
+            <div v-else class="swap-info">
+              <div class="swap-title">
+                与 {{ targetName(s) }} 的换班申请
+                <el-tag size="small" :type="swapStatus(s).type" class="status-tag">{{ swapStatus(s).text }}</el-tag>
+              </div>
+            </div>
+            <div class="swap-actions">
               <el-button v-if="s.status === 'pending' || s.initiator_id === myId" size="small" @click="cancelSwap(s.id)">取消</el-button>
               <el-button v-if="auth.isDirector && s.status === 'pending'" size="small" type="danger" @click="directorReject(s.id)">驳回</el-button>
             </div>
@@ -238,4 +274,5 @@ onMounted(load)
 .pill.incoming { background: #dcfce7; border-color: #86efac; color: #166534; }
 .pill.outgoing { background: #dbeafe; border-color: #93c5fd; color: #1e40af; }
 .swap-actions { flex: none; margin-left: auto; }
+.status-tag { margin-left: 8px; vertical-align: middle; }
 </style>
