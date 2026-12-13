@@ -30,12 +30,8 @@ const formattedDate = computed(() => {
   return dayjs(first.value.duty_date).format('YYYY-MM-DD ddd')
 })
 
-const amInvolved = computed(() =>
-  props.items.some((item) => item.actual_person_id === props.myId),
-)
-
-/** 请假只能作用于本人的原值班班次 */
-const hasMyLeaveSlot = computed(() =>
+/** 代班/请假只能作用于本人的原值班班次（与后端校验一致） */
+const hasMyOriginalSlot = computed(() =>
   props.items.some((item) => item.original_person_id === props.myId),
 )
 
@@ -56,10 +52,10 @@ const actions = computed(() => {
   const list: { kind: ShiftAction['kind']; label: string; icon: string }[] = [
     { kind: 'swap', label: '发起换班', icon: '🔄' },
   ]
-  if (amInvolved.value) {
+  if (hasMyOriginalSlot.value) {
     list.push({ kind: 'substitute', label: '找人代班', icon: '↗' })
   }
-  if (props.canRequestLeave && hasMyLeaveSlot.value) {
+  if (props.canRequestLeave && hasMyOriginalSlot.value) {
     list.push({ kind: 'leave', label: '请假', icon: '💼' })
   }
   list.push({ kind: 'log', label: '值班日志', icon: '✍️' })
