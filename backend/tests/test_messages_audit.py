@@ -25,7 +25,9 @@ async def _seed(session):
 
 async def test_reject_creates_message_and_audit(client, session):
     r, a, d, lv = await _seed(session)
-    resp = await client.post(f"/api/v1/leaves/{lv.id}/reject", headers=_auth(d.id, Role.director, r.id))
+    resp = await client.post(f"/api/v1/leaves/{lv.id}/reject",
+                             json={"reason": "当天人手不足"},
+                             headers=_auth(d.id, Role.director, r.id))
     assert resp.status_code == 200
 
     msgs = await client.get("/api/v1/messages", headers=_auth(a.id, Role.operator, r.id))
@@ -47,7 +49,9 @@ async def test_operator_cannot_read_audit(client, session):
 
 async def test_read_all_messages(client, session):
     r, a, d, lv = await _seed(session)
-    await client.post(f"/api/v1/leaves/{lv.id}/reject", headers=_auth(d.id, Role.director, r.id))
+    await client.post(f"/api/v1/leaves/{lv.id}/reject",
+                      json={"reason": "当天人手不足"},
+                      headers=_auth(d.id, Role.director, r.id))
     resp = await client.post("/api/v1/messages/read-all", headers=_auth(a.id, Role.operator, r.id))
     assert resp.status_code == 200
     unread = await client.get("/api/v1/messages?unread_only=true",

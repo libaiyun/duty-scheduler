@@ -20,6 +20,8 @@ class RosterItemOut(BaseModel):
     leave_request_id: int | None
     coverage_id: int | None
     conflict_reason: str | None
+    leave_status: str | None = None
+    leave_id: int | None = None
     person_name: str = ""
     original_person_name: str | None = None
 

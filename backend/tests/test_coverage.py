@@ -58,3 +58,39 @@ async def test_full_coverage_flow(client, session):
     leaves = await client.get("/api/v1/leaves", headers=_auth(d.id, Role.director, r.id))
     target = next(x for x in leaves.json() if x["id"] == lid)
     assert target["status"] == "approved"
+
+
+async def test_coverage_out_has_shift_and_leave_info(client, session):
+    r, op, d, mt, ds = await _seed(session)
+    await session.commit()
+    leave = await _make_leave(client, r, op, ds)
+    lid = leave.json()["id"]
+    assign = await client.post(f"/api/v1/leaves/{lid}/coverages/batch-assign", json={
+        "assignments": [{"duty_shift_id": ds.id, "assignee_id": mt.id}],
+    }, headers=_auth(d.id, Role.director, r.id))
+    cov_id = assign.json()["succeeded"][0]
+    mine = await client.get("/api/v1/coverages/mine", headers=_auth(mt.id, Role.maintenance, r.id))
+    item = mine.json()[0]
+    assert item["id"] == cov_id
+    assert item["duty_date"] == str(ds.duty_date)
+    assert item["shift_name"] == "早班"
+    assert item["leave_person_name"] == "李强"
+    assert item["leave_type"] == "事假"
+
+
+async def test_reassign_reuses_rejected_row(client, session):
+    r, op, d, mt, ds = await _seed(session)
+    mt2 = Person(room_id=r.id, name="王强", role=Role.maintenance)
+    session.add(mt2); await session.flush(); await session.commit()
+    leave = await _make_leave(client, r, op, ds)
+    lid = leave.json()["id"]
+    assign = await client.post(f"/api/v1/leaves/{lid}/coverages/batch-assign", json={
+        "assignments": [{"duty_shift_id": ds.id, "assignee_id": mt.id}],
+    }, headers=_auth(d.id, Role.director, r.id))
+    cov_id = assign.json()["succeeded"][0]
+    await client.post(f"/api/v1/coverages/{cov_id}/reject", headers=_auth(mt.id, Role.maintenance, r.id))
+    again = await client.post(f"/api/v1/leaves/{lid}/coverages/batch-assign", json={
+        "assignments": [{"duty_shift_id": ds.id, "assignee_id": mt2.id}],
+    }, headers=_auth(d.id, Role.director, r.id))
+    assert again.status_code == 200
+    assert again.json()["succeeded"] == [cov_id]

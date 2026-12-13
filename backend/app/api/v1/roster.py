@@ -9,14 +9,36 @@ from app.core.deps import get_current_person
 from app.core.errors import AppError, not_found
 from app.core.scope import resolve_room
 from app.db.session import get_session
-from app.models import DutyShift, Person
-from app.models.enums import DutyStatus, Role
+from app.models import DutyShift, LeaveRequest, LeaveRequestItem, Person
+from app.models.enums import DutyStatus, LeaveStatus, Role
 from app.schemas.roster import ConflictResolveIn, RosterItemOut
 from app.services.resort import resort_roster
 from app.services.roster import expand_roster
 from app.services.roster_export import XLSX_MEDIA_TYPE, build_roster_workbook
 
 router = APIRouter(prefix="/roster", tags=["roster"])
+
+
+async def _leave_map(db: AsyncSession, rows: list[DutyShift]) -> dict[int, tuple[str, int]]:
+    ids = [r.id for r in rows]
+    if not ids:
+        return {}
+    triples = (await db.execute(
+        select(LeaveRequestItem.duty_shift_id, LeaveRequest.status, LeaveRequest.id)
+        .join(LeaveRequest, LeaveRequest.id == LeaveRequestItem.leave_request_id)
+        .where(
+            LeaveRequestItem.duty_shift_id.in_(ids),
+            LeaveRequest.status.in_((LeaveStatus.pending, LeaveStatus.awaiting_coverage,
+                                     LeaveStatus.approved)),
+        )
+    )).all()
+    prio = {"pending": 1, "awaiting_coverage": 2, "approved": 3}
+    best: dict[int, tuple[str, int]] = {}
+    for shift_id, status, leave_id in triples:
+        current = best.get(shift_id)
+        if current is None or prio[status.value] > prio[current[0]]:
+            best[shift_id] = (status.value, leave_id)
+    return best
 
 
 @router.get("", response_model=list[RosterItemOut])
@@ -39,6 +61,7 @@ async def get_roster(
     all_ids = act_ids | org_ids
     people_rows = (await db.execute(select(Person).where(Person.id.in_(all_ids)))).scalars().all()
     name_by_id = {p.id: p.name for p in people_rows}
+    leave_map = await _leave_map(db, list(rows))
 
     return [
         RosterItemOut.model_validate({
@@ -58,6 +81,8 @@ async def get_roster(
             "leave_request_id": ds.leave_request_id,
             "coverage_id": ds.coverage_id,
             "conflict_reason": ds.conflict_reason,
+            "leave_status": leave_map.get(ds.id, (None, None))[0],
+            "leave_id": leave_map.get(ds.id, (None, None))[1],
             "person_name": name_by_id.get(ds.actual_person_id, ""),
             "original_person_name": name_by_id.get(ds.original_person_id),
         })
@@ -117,6 +142,7 @@ async def list_conflicts(room_id: int | None = None, db: AsyncSession = Depends(
     all_ids = act_ids | org_ids
     people_rows = (await db.execute(select(Person).where(Person.id.in_(all_ids)))).scalars().all()
     name_by_id = {p.id: p.name for p in people_rows}
+    leave_map = await _leave_map(db, list(rows))
 
     return [
         RosterItemOut.model_validate({
@@ -136,6 +162,8 @@ async def list_conflicts(room_id: int | None = None, db: AsyncSession = Depends(
             "leave_request_id": ds.leave_request_id,
             "coverage_id": ds.coverage_id,
             "conflict_reason": ds.conflict_reason,
+            "leave_status": leave_map.get(ds.id, (None, None))[0],
+            "leave_id": leave_map.get(ds.id, (None, None))[1],
             "person_name": name_by_id.get(ds.actual_person_id, ""),
             "original_person_name": name_by_id.get(ds.original_person_id),
         })

@@ -1,5 +1,5 @@
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_person
@@ -20,6 +20,16 @@ async def list_messages(unread_only: bool = False, limit: int = Query(50, ge=1, 
         stmt = stmt.where(Message.is_read.is_(False))
     rows = (await db.execute(stmt.order_by(Message.created_at.desc()).limit(limit))).scalars().all()
     return list(rows)
+
+
+@router.get("/unread-count")
+async def unread_count(db: AsyncSession = Depends(get_session),
+                       actor: Person = Depends(get_current_person)) -> dict:
+    count = (await db.execute(
+        select(func.count(Message.id)).where(
+            Message.person_id == actor.id, Message.is_read.is_(False))
+    )).scalar_one()
+    return {"count": count or 0}
 
 
 @router.post("/{message_id}/read", response_model=MessageOut)
