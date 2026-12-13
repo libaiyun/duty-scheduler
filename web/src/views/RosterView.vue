@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import dayjs from 'dayjs'
-import { ElMessage } from 'element-plus'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 
 import { api } from '@/api/endpoints'
@@ -23,6 +23,17 @@ const month = ref(dayjs().format('YYYY-MM'))
 const items = ref<RosterItem[]>([])
 const loading = ref(false)
 const exporting = ref(false)
+
+// ============== VIEW FILTER / JUMP ==============
+const onlyMine = ref(false)
+const jumpDate = ref('')
+const highlightKeys = ref<Set<string>>(new Set())
+const flashDate = ref('')
+
+/** 只影响展示；冲突计数仍按全量 items 统计 */
+const visibleItems = computed(() =>
+  onlyMine.value ? items.value.filter((i) => i.actual_person_id === myId.value) : items.value,
+)
 
 // ============== POPOVER ==============
 const popoverVisible = ref(false)
@@ -85,7 +96,39 @@ async function loadPersons() {
 function gotoMonth(dir: number) {
   month.value = dayjs(month.value + '-01').add(dir, 'month').format('YYYY-MM')
 }
-function gotoToday() { month.value = dayjs().format('YYYY-MM') }
+function goToday(): void {
+  const today = dayjs().format('YYYY-MM-DD')
+  month.value = today.slice(0, 7)
+  nextTick(() => scrollToDate(today))
+}
+
+function scrollToDate(d: string): void {
+  document.querySelector(`[data-date="${d}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+
+/** 跳到指定日期：必要时切月，然后滚动定位并高亮 2 秒 */
+async function onJumpDate(d: string): Promise<void> {
+  if (!d) return
+  const m = d.slice(0, 7)
+  if (m !== month.value) {
+    month.value = m
+    await load()
+  }
+  await nextTick()
+  scrollToDate(d)
+  flash(d)
+}
+
+function flash(d: string): void {
+  highlightKeys.value = new Set(
+    items.value.filter((i) => i.duty_date === d).map((i) => `${d}-${i.shift_def_id}`),
+  )
+  flashDate.value = d
+  window.setTimeout(() => {
+    highlightKeys.value = new Set()
+    flashDate.value = ''
+  }, 2000)
+}
 
 /** 跳转独立请假页；气泡入口额外带本人原值班班次作为预选 */
 function goLeaveApply(preselect: RosterItem[] = []) {
@@ -162,11 +205,23 @@ function onPopoverAction(action: ShiftAction) {
 }
 
 // ============== DIRECTOR EXTEND ==============
-async function extendRoster() {
+async function extendRoster(): Promise<void> {
   try {
-    await api.extendRoster()
-    ElMessage.success('已续展未来 90 天')
+    await ElMessageBox.confirm(
+      '将按排班模板生成未来 90 天的班次；已存在的日期会跳过，可能产生冲突需要处理。继续？',
+      '续展未来 90 天',
+      { type: 'warning', confirmButtonText: '继续续展', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    const { created } = await api.extendRoster()
     await load()
+    const extra = conflictCount.value > 0 ? `，当前有 ${conflictCount.value} 个冲突待处理` : ''
+    const msg = `已续展：新增 ${created} 个班次${extra}`
+    if (conflictCount.value > 0) ElMessage.warning(msg)
+    else ElMessage.success(msg)
   } catch { /* axios interceptor handles errors */ }
 }
 
@@ -230,7 +285,21 @@ onBeforeUnmount(() => {
           style="width: 150px"
         />
         <el-button size="small" @click="gotoMonth(1)">下月 ›</el-button>
-        <el-button size="small" @click="gotoToday">本月</el-button>
+        <el-button size="small" @click="goToday">今天</el-button>
+        <el-date-picker
+          v-model="jumpDate"
+          type="date"
+          value-format="YYYY-MM-DD"
+          :clearable="false"
+          size="small"
+          placeholder="跳转日期"
+          style="width: 140px"
+          @change="onJumpDate"
+        />
+        <label class="filter-label">
+          <el-switch v-model="onlyMine" size="small" />
+          <span>只看我的班</span>
+        </label>
       </div>
       <div class="toolbar-right">
         <el-button size="small" type="success" plain :loading="exporting" @click="exportRoster">
@@ -261,9 +330,10 @@ onBeforeUnmount(() => {
     <div class="calendar-wrap">
       <RosterCalendar
         :month="month"
-        :items="items"
+        :items="visibleItems"
         :my-id="myId"
-        :highlighted-keys="new Set()"
+        :highlighted-keys="highlightKeys"
+        :highlight-date="flashDate"
         @shift-click="onShiftClick"
       />
     </div>
@@ -319,6 +389,15 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.filter-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: #606266;
+  cursor: pointer;
 }
 
 .toolbar-right {

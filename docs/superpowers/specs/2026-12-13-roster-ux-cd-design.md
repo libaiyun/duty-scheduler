@@ -2,7 +2,7 @@
 
 ## 背景
 
-第二轮评估遗留项。C 只做「回到今天」与「续展确认」，**明确不做**气泡内切换当天其他班次。D 做「只看我的班」「跳转日期」「键盘可操作」。
+第二轮评估遗留项。C 只做「回到今天」与「续展确认」，**明确不做**气泡内切换当天其他班次。D 做「只看我的班」「跳转日期」；**键盘可操作本轮不做**。
 
 已核实：后端 `POST /roster/extend` 返回 `{"created": <新增班次数>}`，可用于结果摘要。
 
@@ -50,23 +50,9 @@
 
 滚动定位抽为 `scrollToDate(dateStr: string)`：`document.querySelector(`[data-date="${dateStr}"]`)?.scrollIntoView(...)`。
 
-## 改动五（D）：键盘可操作
-
-- `RosterCell` 的 chip：`role="button"`、`:tabindex="isOutside ? -1 : 0"`、`@keydown.enter.prevent` 与 `@keydown.space.prevent` 触发 `onChipClick(group, $event)`。
-- `RosterDayList` 的 block：同样 `role="button" tabindex="0"` + Enter/空格触发。
-- 焦点样式：`.chip:focus-visible` / `.block:focus-visible` 加 2px 蓝色描边。
-- 定位兼容：`RosterView.onShiftClick` 改为优先用触发元素 `rect` 计算气泡位置：
-  ```ts
-  const t = ev.currentTarget as HTMLElement | null
-  const r = t?.getBoundingClientRect()
-  const anchorX = r ? r.left : ev.clientX
-  const anchorY = r ? r.bottom : ev.clientY
-  ```
-  键盘触发无有效坐标时也能正常弹出（鼠标行为变为「在班次块下方弹出」，可接受）。
-
 ## 影响面
 
-- 修改：`RosterView.vue`（工具栏、滚动、续展确认、onlyMine、跳转、高亮、定位）、`RosterCell.vue`（data-date、键盘、焦点样式）、`RosterDayList.vue`（data-date、highlightDate、键盘、焦点样式）、`RosterCalendar.vue`（透传 highlightDate）、`api/endpoints.ts`（extend 返回类型）。
+- 修改：`RosterView.vue`（工具栏、滚动定位、续展确认、onlyMine、跳转日期、高亮）、`RosterCell.vue`（`data-date` 锚点）、`RosterDayList.vue`（`data-date`、`highlightDate`）、`RosterCalendar.vue`（透传 `highlightDate`）、`api/endpoints.ts`（extend 返回类型）。
 - 后端零改动。
 
 ## 验收
@@ -77,4 +63,3 @@
 2. 点「续展 90 天」弹确认框；确认后提示「已续展：新增 N 个班次」，有冲突时追加冲突数。
 3. 打开「只看我的班」后只剩我的班次；关闭恢复；冲突计数不变。
 4. 选一个跨月日期，日历切到该月并滚动定位、目标日高亮约 2 秒。
-5. 用 Tab 聚焦班次块、Enter 打开气泡；气泡位置正常不溢出。

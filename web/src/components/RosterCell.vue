@@ -61,7 +61,7 @@ function onChipClick(group: RosterItem[], e?: MouseEvent): void {
     outside: isOutside,
     today: isToday,
     weekend: isWeekend,
-  }">
+  }" :data-date="day.format('YYYY-MM-DD')">
     <div class="date-row">
       <span class="date-num">{{ day.date() }}</span>
       <span v-if="isToday" class="today-badge">今天</span>

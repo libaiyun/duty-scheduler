@@ -10,6 +10,7 @@ const props = defineProps<{
   month: string
   items: RosterItem[]
   myId: number
+  highlightDate?: string
 }>()
 
 const emit = defineEmits<{
@@ -52,10 +53,12 @@ function onChip(day: dayjs.Dayjs, group: RosterItem[], e: MouseEvent): void {
       v-for="day in days"
       :key="day.format('YYYY-MM-DD')"
       class="day-row"
+      :data-date="day.format('YYYY-MM-DD')"
       :class="{
         today: day.isSame(today, 'day'),
         weekend: day.day() === 0 || day.day() === 6,
         idle: !itemsOf(day).length,
+        flash: highlightDate === day.format('YYYY-MM-DD'),
       }"
     >
       <div class="day-head">
@@ -111,6 +114,14 @@ function onChip(day: dayjs.Dayjs, group: RosterItem[], e: MouseEvent): void {
 }
 .day-row.idle {
   background: #fafafa;
+}
+.day-row.flash {
+  border-color: #e6a23c;
+  animation: pulse-flash 1.4s ease-in-out infinite;
+}
+@keyframes pulse-flash {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(230, 162, 60, 0.25); }
+  50% { box-shadow: 0 0 0 4px rgba(230, 162, 60, 0.45); }
 }
 .day-head {
   width: 66px;

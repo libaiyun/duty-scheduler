@@ -11,6 +11,7 @@ const props = defineProps<{
   items: RosterItem[]      // ALL items for the visible window
   myId: number
   highlightedKeys: Set<string>
+  highlightDate?: string
 }>()
 
 const emit = defineEmits<{
@@ -56,6 +57,7 @@ function onShiftClick(day: dayjs.Dayjs, group: { items: RosterItem[]; shiftDefId
     :month="month"
     :items="items"
     :my-id="myId"
+    :highlight-date="highlightDate"
     @shift-click="emit('shift-click', $event)"
   />
   <div v-else class="calendar">

@@ -26,7 +26,7 @@ export const api = {
   resolveConflict: (id: number, action: 'keep' | 'apply') =>
     http.post<RosterItem>(`/roster/conflicts/${id}/resolve`, { action }).then((r) => r.data),
   extendRoster: (roomId?: number) =>
-    http.post('/roster/extend', null, { params: { room_id: roomId } }).then((r) => r.data),
+    http.post<{ created: number }>('/roster/extend', null, { params: { room_id: roomId } }).then((r) => r.data),
 
   leaveOptions: (from: string, to: string) =>
     http.get<{ available: LeaveOption[]; skipped: LeaveOption[] }>('/leaves/options', { params: { from, to } }).then((r) => r.data),
