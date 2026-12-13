@@ -41,8 +41,8 @@ function onDocClick(e: MouseEvent) {
   const t = e.target as HTMLElement
   // 忽略 popover 本身 + 内部元素
   if (t.closest('.shift-popover')) return
-  // 忽略 chip 本身（chip click 会触发新 popover 或配对流程）
-  if (t.closest('.chip')) return
+  // 忽略 chip（桌面月视图）与 block（窄屏日列表）本身
+  if (t.closest('.chip') || t.closest('.block')) return
   popoverVisible.value = false
 }
 function onKeydown(e: KeyboardEvent) {
