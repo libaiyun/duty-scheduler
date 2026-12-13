@@ -101,8 +101,8 @@ function onAction(kind: ShiftAction['kind']): void {
               :class="{ leave: p.status === 'leave_pending' || p.leave_status, pending: p.leave_status === 'pending' }">
           {{ actionKind(p) }}
         </span>
-        <span v-if="p.mark === 'substitute' && p.original_person_name" class="sub-info">
-          代 {{ p.original_person_name }}
+        <span v-if="p.mark !== 'none' && p.original_person_name && p.original_person_name !== p.person_name" class="sub-info">
+          原 {{ p.original_person_name }}
         </span>
       </div>
     </div>

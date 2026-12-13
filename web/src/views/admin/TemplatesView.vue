@@ -504,6 +504,13 @@ onMounted(load)
       </div>
     </div>
 
+    <el-alert class="rule-tip" type="info" :closable="false" show-icon title="生效与重排规则">
+      <div class="rule-line">· 模板按「循环天数」循环展开；生效日期早于今天时，从今天开始排，不回溯历史。</div>
+      <div class="rule-line">· 发布后按所选天数（30/90/180/365）重排排班，生效起始日之前的历史排班保持不变。</div>
+      <div class="rule-line">· 已存在请假、顶班、换班、代班引用的班次不会被覆盖，会标记为「冲突」待人工处理。</div>
+      <div class="rule-line">· 已发布版本只读，修改需新建草稿后再发布；历史版本保留用于回溯。</div>
+    </el-alert>
+
     <el-empty v-if="!template && !editMode" description="本机房尚未配置排班模板">
       <el-button type="primary" @click="openEditor">编辑模板</el-button>
     </el-empty>
@@ -810,6 +817,9 @@ onMounted(load)
 .dim { color: #909399; font-size: 12px; }
 .dim-sm { color: #909399; font-size: 11px; font-weight: normal; }
 .draft-inline { display: inline-flex; align-items: center; gap: 6px; }
+
+.rule-tip { margin-bottom: 12px; }
+.rule-line { font-size: 12px; line-height: 20px; }
 
 .config-card { margin-bottom: 12px; }
 .info-bar {

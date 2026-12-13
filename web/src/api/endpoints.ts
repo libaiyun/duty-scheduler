@@ -151,7 +151,10 @@ export const api = {
     http.post<TemplateVersionOut>(`/templates/${templateId}/versions/${versionId}/restore`).then((r) => r.data),
 
   auditLogs: (params: Record<string, unknown>) => http.get('/audit-logs', { params }).then((r) => r.data),
-  holidays: () => http.get<{ id: number; holiday_date: string; name: string; type: string }[]>('/system/holidays').then((r) => r.data),
+  holidays: (year?: number) =>
+    http.get<{ id: number; holiday_date: string; name: string; type: string }[]>('/system/holidays', { params: { year } }).then((r) => r.data),
+  syncHolidays: (payload: { source: 'builtin' | 'url' | 'file'; year: number; url?: string; content?: string }) =>
+    http.post<{ year: number; source: string; total: number; holiday_days: number; workdays: number }>('/system/holidays/sync', payload).then((r) => r.data),
   createHoliday: (payload: { holiday_date: string; name: string; type?: string }) =>
     http.post('/system/holidays', payload).then((r) => r.data),
   resetDemo: () => http.post('/system/reset-demo').then((r) => r.data),

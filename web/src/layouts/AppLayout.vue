@@ -44,6 +44,7 @@ const menus = computed<MenuItem[]>(() => {
       { path: '/admin/persons', label: '人员管理' },
       { path: '/admin/audit', label: '操作日志' },
       { path: '/admin/system', label: '系统管理' },
+      { path: '/admin/holidays', label: '节假日' },
       { path: '/admin/wizard', label: '初始化向导' },
       { path: '/profile', label: '个人中心' },
     ]
@@ -53,8 +54,8 @@ const menus = computed<MenuItem[]>(() => {
     { path: '/dashboard', label: '首页' },
     { path: '/roster', label: '排班日历' },
   ]
-  // 值机员和主任可发起请假；检修班不显示此菜单
-  if (auth.user?.role === 'operator' || auth.isDirector) {
+  // 仅值机员有请假功能；检修班/主任走审批与顶班
+  if (auth.user?.role === 'operator') {
     base.push({ path: '/leaves', label: '我的请假' })
   }
   base.push(

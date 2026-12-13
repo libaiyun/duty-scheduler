@@ -47,7 +47,8 @@ async def shift_candidates(db: AsyncSession, target: DutyShift) -> list[dict]:
             Person.role != Role.operator,
         )
     )).scalars().all()
-    holiday = (await db.execute(select(Holiday).where(Holiday.holiday_date == target.duty_date))).scalar_one_or_none()
+    holiday = (await db.execute(select(Holiday).where(
+        Holiday.holiday_date == target.duty_date, Holiday.type == "holiday"))).scalar_one_or_none()
     since = datetime.now(timezone.utc) - timedelta(days=30)
     out = []
     for p in persons:

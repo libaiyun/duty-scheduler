@@ -286,18 +286,28 @@ export interface MessageOut {
   created_at: string
 }
 
+export interface DashShift {
+  duty_shift_id: number
+  duty_date: string
+  shift_name: string
+  start_time: string
+  end_time: string
+  start_at: string
+  end_at: string
+  person_name: string
+  original_person_name: string
+  status: string
+  mark: string
+  minutes_until_start: number
+  minutes_until_end: number
+}
+
 export interface DashboardOut {
   room_id: number | null
   today: string
-  today_shifts: {
-    duty_shift_id: number
-    shift_name: string
-    start_time: string
-    end_time: string
-    person_name: string | null
-    status: string
-    mark: string
-  }[]
+  now: string
+  weekday: string
+  today_shifts: DashShift[]
   my_upcoming: {
     duty_shift_id: number
     duty_date: string
@@ -305,6 +315,21 @@ export interface DashboardOut {
     start_time: string
     end_time: string
   }[]
+  on_duty: DashShift | null
+  next_shift: DashShift | null
+  room_now: DashShift[]
+  prev_shift: DashShift | null
+  next_room_shift: DashShift | null
+  recent_logs: {
+    id: number
+    duty_date: string
+    shift_name: string
+    author_name: string
+    conclusion: string
+    has_broadcast_incident: boolean
+    created_at: string | null
+  }[]
+  weather: { city: string; temp: number; text: string; code: number } | null
   pending: Record<string, number>
   safe_days: number | null
   unread_messages: number

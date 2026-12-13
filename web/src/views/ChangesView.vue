@@ -19,7 +19,10 @@ const busy = ref(false)
 const myId = computed(() => auth.user?.id ?? 0)
 
 const pendingSwaps = computed(() => swaps.value.filter((s) => s.status === 'pending' && s.target_id === myId.value))
-const otherSwaps = computed(() => swaps.value.filter((s) => s.target_id !== myId.value))
+/** 我参与过的换班（待我确认的已在上方单独展示，避免重复） */
+const otherSwaps = computed(() =>
+  swaps.value.filter((s) => !(s.status === 'pending' && s.target_id === myId.value)),
+)
 const pendingSubs = computed(() => substitutes.value.filter((s) => s.status === 'pending' && s.substitute_id === myId.value))
 const mySubs = computed(() => substitutes.value.filter((s) => s.requester_id === myId.value))
 const pendingCovs = computed(() => coverages.value.filter((c) => c.status === 'pending' && c.assignee_id === myId.value))
@@ -40,6 +43,20 @@ function initiatorName(s: SwapOut): string {
 }
 function targetName(s: SwapOut): string {
   return s.target_shifts?.[0]?.person_name || '对方'
+}
+function isTarget(s: SwapOut): boolean {
+  return s.target_id === myId.value
+}
+/** 对方姓名：以「我」的视角取另一方，旁观者（主任）沿用接手方 */
+function counterpartName(s: SwapOut): string {
+  return isTarget(s) ? initiatorName(s) : targetName(s)
+}
+/** 以「我」为视角：我交出 / 我接手 */
+function myOutShifts(s: SwapOut): SwapShiftBrief[] {
+  return (isTarget(s) ? s.target_shifts : s.initiator_shifts) ?? []
+}
+function myInShifts(s: SwapOut): SwapShiftBrief[] {
+  return (isTarget(s) ? s.initiator_shifts : s.target_shifts) ?? []
 }
 
 type TagType = 'success' | 'info' | 'warning' | 'danger'
@@ -207,25 +224,25 @@ onMounted(load)
       </el-tab-pane>
 
       <el-tab-pane label="我的申请" name="mine">
-        <el-card header="我发起的换班">
+        <el-card header="我的换班">
           <div v-for="s in otherSwaps" :key="s.id" class="row swap-row">
             <div v-if="hasSwapDetail(s)" class="swap-info">
               <div class="swap-title">
-                与 {{ targetName(s) }} 的换班
+                与 {{ counterpartName(s) }} 的换班
                 <el-tag size="small" :type="swapStatus(s).type" class="status-tag">{{ swapStatus(s).text }}</el-tag>
               </div>
               <div class="swap-line">
                 <span class="k">我交出</span>
-                <span v-for="b in s.initiator_shifts" :key="'out-' + b.id" class="pill outgoing">{{ briefLabel(b) }}</span>
+                <span v-for="b in myOutShifts(s)" :key="'out-' + b.id" class="pill outgoing">{{ briefLabel(b) }}</span>
               </div>
               <div class="swap-line">
                 <span class="k">我接手</span>
-                <span v-for="b in s.target_shifts" :key="'in-' + b.id" class="pill incoming">{{ briefLabel(b) }}</span>
+                <span v-for="b in myInShifts(s)" :key="'in-' + b.id" class="pill incoming">{{ briefLabel(b) }}</span>
               </div>
             </div>
             <div v-else class="swap-info">
               <div class="swap-title">
-                与 {{ targetName(s) }} 的换班申请
+                与 {{ counterpartName(s) }} 的换班申请
                 <el-tag size="small" :type="swapStatus(s).type" class="status-tag">{{ swapStatus(s).text }}</el-tag>
               </div>
             </div>
