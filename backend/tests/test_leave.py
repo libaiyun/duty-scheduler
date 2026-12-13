@@ -209,3 +209,28 @@ async def test_event_note_truncated(client, session):
     )).scalars().first()
     assert row is not None
     assert len(row.note) == 200
+
+
+async def test_roster_marks_withdraw_pending(client, session):
+    r, op, ds = await _seed_shift(session)
+    d = Person(room_id=r.id, name="张伟", role=Role.director)
+    mt = Person(room_id=r.id, name="陈磊", role=Role.maintenance)
+    session.add_all([d, mt]); await session.flush(); await session.commit()
+    created = await client.post("/api/v1/leaves", json={
+        "leave_type": "病假", "reason": "发烧", "shift_ids": [ds.id],
+    }, headers=_auth(op.id, Role.operator, r.id))
+    lid = created.json()["id"]
+    assign = await client.post(f"/api/v1/leaves/{lid}/coverages/batch-assign", json={
+        "assignments": [{"duty_shift_id": ds.id, "assignee_id": mt.id}],
+    }, headers=_auth(d.id, Role.director, r.id))
+    assert assign.json()["succeeded"]
+    withdraw = await client.post(f"/api/v1/leaves/{lid}/withdraw",
+                                 headers=_auth(op.id, Role.operator, r.id))
+    assert withdraw.json()["status"] == "withdraw_pending"
+
+    roster = await client.get("/api/v1/roster", params={
+        "date_from": str(ds.duty_date), "date_to": str(ds.duty_date),
+    }, headers=_auth(d.id, Role.director, r.id))
+    item = next(x for x in roster.json() if x["id"] == ds.id)
+    assert item["leave_status"] == "withdraw_pending"
+    assert item["leave_id"] == lid

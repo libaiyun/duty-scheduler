@@ -210,8 +210,12 @@ async def reject(db: AsyncSession, cov: Coverage, actor: Person) -> None:
         raise AppError("forbidden", "仅被指派人可拒绝", 403)
     if cov.status != CoverageStatus.pending:
         raise AppError("bad_state", "该任务不可拒绝", 409)
-    cov.status = CoverageStatus.rejected
     ds = await db.get(DutyShift, cov.duty_shift_id)
+    if ds is None:
+        raise AppError("not_found", "班次不存在", 404)
+    if shift_started(ds):
+        raise AppError("started", "班次已开始，不可拒绝顶班", 409)
+    cov.status = CoverageStatus.rejected
     leave = await db.get(LeaveRequest, cov.leave_request_id)
     log_event(db, leave.id, "coverage_reject", actor.id,
               f"{ds.duty_date} {ds.shift_name} {actor.name} 拒绝顶班")
@@ -241,6 +245,7 @@ async def reassign(db: AsyncSession, cov: Coverage, assignee_id: int, actor: Per
     if await has_time_conflict(db, assignee_id, ds):
         raise AppError("time_conflict", "候选人该时段已有值班/顶班/请假", 409)
     cov.assignee_id = assignee_id
+    cov.assigned_by = actor.id
     cov.status = CoverageStatus.pending
     cov.forced = False
     cov.confirmed_at = None
@@ -303,6 +308,8 @@ async def revoke(db: AsyncSession, cov: Coverage, actor: Person) -> None:
               f"{ds.duty_date} {ds.shift_name} 撤销顶班")
     await notify(db, cov.assignee_id, "coverage_revoked", "顶班已撤销",
                  f"{ds.duty_date} {ds.shift_name} 顶班已撤销", "coverage", cov.id)
+    await notify(db, leave.person_id, "coverage_revoked", "顶班已撤销",
+                 f"{ds.duty_date} {ds.shift_name} 的顶班已撤销，等待主任重新指派", "leave", leave.id)
     await db.flush()
 
 

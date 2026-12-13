@@ -78,6 +78,82 @@ async def test_coverage_out_has_shift_and_leave_info(client, session):
     assert item["leave_type"] == "事假"
 
 
+async def test_reject_blocked_after_shift_started(client, session):
+    r, op, d, mt, ds = await _seed(session)
+    await session.commit()
+    leave = await _make_leave(client, r, op, ds)
+    lid = leave.json()["id"]
+    assign = await client.post(f"/api/v1/leaves/{lid}/coverages/batch-assign", json={
+        "assignments": [{"duty_shift_id": ds.id, "assignee_id": mt.id}],
+    }, headers=_auth(d.id, Role.director, r.id))
+    cov_id = assign.json()["succeeded"][0]
+    ds.duty_date = date.today() - timedelta(days=1)
+    await session.commit()
+
+    resp = await client.post(f"/api/v1/coverages/{cov_id}/reject",
+                             headers=_auth(mt.id, Role.maintenance, r.id))
+    assert resp.status_code == 409
+    assert "班次已开始" in resp.json()["detail"]["message"]
+
+
+async def test_reassign_updates_assigner(client, session):
+    r, op, d, mt, ds = await _seed(session)
+    d2 = Person(room_id=r.id, name="王主任", role=Role.director)
+    session.add(d2); await session.flush(); await session.commit()
+    leave = await _make_leave(client, r, op, ds)
+    lid = leave.json()["id"]
+    assign = await client.post(f"/api/v1/leaves/{lid}/coverages/batch-assign", json={
+        "assignments": [{"duty_shift_id": ds.id, "assignee_id": mt.id}],
+    }, headers=_auth(d.id, Role.director, r.id))
+    cov_id = assign.json()["succeeded"][0]
+    await client.post(f"/api/v1/coverages/{cov_id}/reject",
+                      headers=_auth(mt.id, Role.maintenance, r.id))
+
+    resp = await client.patch(f"/api/v1/coverages/{cov_id}/reassign", json={"assignee_id": mt.id},
+                              headers=_auth(d2.id, Role.director, r.id))
+    assert resp.status_code == 200
+    assert resp.json()["assigned_by"] == d2.id
+
+
+async def test_revoke_notifies_applicant(client, session):
+    r, op, d, mt, ds = await _seed(session)
+    await session.commit()
+    leave = await _make_leave(client, r, op, ds)
+    lid = leave.json()["id"]
+    assign = await client.post(f"/api/v1/leaves/{lid}/coverages/batch-assign", json={
+        "assignments": [{"duty_shift_id": ds.id, "assignee_id": mt.id}],
+    }, headers=_auth(d.id, Role.director, r.id))
+    cov_id = assign.json()["succeeded"][0]
+    await client.post(f"/api/v1/coverages/{cov_id}/confirm",
+                      headers=_auth(mt.id, Role.maintenance, r.id))
+    await client.post(f"/api/v1/coverages/{cov_id}/revoke",
+                      headers=_auth(d.id, Role.director, r.id))
+
+    msgs = await client.get("/api/v1/messages", headers=_auth(op.id, Role.operator, r.id))
+    assert any(m["title"] == "顶班已撤销" and m["ref_type"] == "leave" and m["ref_id"] == lid
+               for m in msgs.json())
+
+
+async def test_withdraw_agree_notifies_assignee(client, session):
+    r, op, d, mt, ds = await _seed(session)
+    await session.commit()
+    leave = await _make_leave(client, r, op, ds)
+    lid = leave.json()["id"]
+    assign = await client.post(f"/api/v1/leaves/{lid}/coverages/batch-assign", json={
+        "assignments": [{"duty_shift_id": ds.id, "assignee_id": mt.id}],
+    }, headers=_auth(d.id, Role.director, r.id))
+    assert assign.json()["succeeded"]
+    await client.post(f"/api/v1/leaves/{lid}/withdraw", headers=_auth(op.id, Role.operator, r.id))
+    agree = await client.post(f"/api/v1/leaves/{lid}/withdraw/agree",
+                              headers=_auth(d.id, Role.director, r.id))
+    assert agree.status_code == 200
+    assert agree.json()["status"] == "withdrawn"
+
+    msgs = await client.get("/api/v1/messages", headers=_auth(mt.id, Role.maintenance, r.id))
+    assert any(m["type"] == "coverage_revoked" and "请假已撤回" in (m["content"] or "")
+               for m in msgs.json())
+
+
 async def test_reassign_reuses_rejected_row(client, session):
     r, op, d, mt, ds = await _seed(session)
     mt2 = Person(room_id=r.id, name="王强", role=Role.maintenance)

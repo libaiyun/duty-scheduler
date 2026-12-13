@@ -29,10 +29,10 @@ async def _leave_map(db: AsyncSession, rows: list[DutyShift]) -> dict[int, tuple
         .where(
             LeaveRequestItem.duty_shift_id.in_(ids),
             LeaveRequest.status.in_((LeaveStatus.pending, LeaveStatus.awaiting_coverage,
-                                     LeaveStatus.approved)),
+                                     LeaveStatus.withdraw_pending, LeaveStatus.approved)),
         )
     )).all()
-    prio = {"pending": 1, "awaiting_coverage": 2, "approved": 3}
+    prio = {"pending": 1, "awaiting_coverage": 2, "withdraw_pending": 3, "approved": 4}
     best: dict[int, tuple[str, int]] = {}
     for shift_id, status, leave_id in triples:
         current = best.get(shift_id)

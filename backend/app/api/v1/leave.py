@@ -241,13 +241,16 @@ async def withdraw_agree(leave_id: int, db: AsyncSession = Depends(get_session),
         raise AppError("forbidden", "无权操作其他机房", 403)
     if lv.status != LeaveStatus.withdraw_pending:
         raise AppError("bad_state", "该单没有待处理的撤回申请", 409)
-    skipped = await rollback_unstarted(db, lv)
+    skipped = await rollback_unstarted(db, lv, "请假已撤回")
     lv.status = LeaveStatus.withdrawn
     note = "主任同意撤回" + (f"；未回退：{'、'.join(skipped)}" if skipped else "")
     log_event(db, lv.id, "withdraw_agree", actor.id, note)
-    await notify(db, lv.person_id, "leave_withdraw_agreed", "撤回已通过",
-                 f"你的请假（{lv.date_from} 至 {lv.date_to}）已撤回，未开始班次已恢复",
-                 "leave", lv.id)
+    if skipped:
+        content = (f"你的请假（{lv.date_from} 至 {lv.date_to}）已撤回，未开始班次已恢复；"
+                   f"{len(skipped)} 个已开始班次未回退")
+    else:
+        content = f"你的请假（{lv.date_from} 至 {lv.date_to}）已撤回，未开始班次已恢复"
+    await notify(db, lv.person_id, "leave_withdraw_agreed", "撤回已通过", content, "leave", lv.id)
     write_audit(db, actor.id, "leave.withdraw_agree", lv.room_id, "leave", lv.id)
     await db.commit()
     await db.refresh(lv)
@@ -328,13 +331,16 @@ async def void(leave_id: int, db: AsyncSession = Depends(get_session),
         raise AppError("forbidden", "无权操作其他机房", 403)
     if lv.status not in (LeaveStatus.awaiting_coverage, LeaveStatus.approved):
         raise AppError("bad_state", "仅顶班待确认/已生效可作废", 409)
-    skipped = await rollback_unstarted(db, lv)
+    skipped = await rollback_unstarted(db, lv, "请假已作废")
     lv.status = LeaveStatus.voided
     note = "主任作废" + (f"；未回退：{'、'.join(skipped)}" if skipped else "")
     log_event(db, lv.id, "void", actor.id, note)
-    await notify(db, lv.person_id, "leave_voided", "请假已作废",
-                 f"你的请假（{lv.date_from} 至 {lv.date_to}）已被主任作废，未开始班次已恢复",
-                 "leave", lv.id)
+    if skipped:
+        content = (f"你的请假（{lv.date_from} 至 {lv.date_to}）已被主任作废，未开始班次已恢复；"
+                   f"{len(skipped)} 个已开始班次未回退")
+    else:
+        content = f"你的请假（{lv.date_from} 至 {lv.date_to}）已被主任作废，未开始班次已恢复"
+    await notify(db, lv.person_id, "leave_voided", "请假已作废", content, "leave", lv.id)
     write_audit(db, actor.id, "leave.void", lv.room_id, "leave", lv.id)
     await db.commit()
     await db.refresh(lv)

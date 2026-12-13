@@ -8,7 +8,7 @@ import { api } from '@/api/endpoints'
 import type { LeaveOut } from '@/api/types'
 import { LEAVE_STATUS_TAG, leaveStatusText } from '@/utils/leave'
 
-type ChipKey = 'pending' | 'awaiting' | 'done'
+type ChipKey = 'pending' | 'awaiting' | 'withdraw' | 'done'
 
 const router = useRouter()
 const rows = ref<LeaveOut[]>([])
@@ -18,26 +18,34 @@ const tab = ref<ChipKey>('pending')
 const chips: { key: ChipKey; label: string }[] = [
   { key: 'pending', label: '待审批' },
   { key: 'awaiting', label: '待顶班' },
+  { key: 'withdraw', label: '撤回待处理' },
   { key: 'done', label: '已处理' },
 ]
 
 const counts = computed<Record<ChipKey, number>>(() => ({
   pending: rows.value.filter((r) => r.status === 'pending').length,
-  awaiting: rows.value.filter((r) => ['awaiting_coverage', 'withdraw_pending'].includes(r.status)).length,
+  awaiting: rows.value.filter((r) => r.status === 'awaiting_coverage').length,
+  withdraw: rows.value.filter((r) => r.status === 'withdraw_pending').length,
   done: rows.value.filter((r) => ['approved', 'rejected', 'withdrawn', 'voided'].includes(r.status)).length,
 }))
 
 const filtered = computed(() => {
   if (tab.value === 'pending') return rows.value.filter((r) => r.status === 'pending')
   if (tab.value === 'awaiting') {
-    return rows.value.filter((r) => ['awaiting_coverage', 'withdraw_pending'].includes(r.status))
+    return rows.value.filter((r) => r.status === 'awaiting_coverage')
+  }
+  if (tab.value === 'withdraw') {
+    return rows.value.filter((r) => r.status === 'withdraw_pending')
   }
   return rows.value.filter((r) => ['approved', 'rejected', 'withdrawn', 'voided'].includes(r.status))
 })
 
-const emptyText = computed(() =>
-  tab.value === 'pending' ? '暂无待审批请假' : tab.value === 'awaiting' ? '暂无待顶班请假' : '暂无已处理请假',
-)
+const emptyText = computed(() => {
+  if (tab.value === 'pending') return '暂无待审批请假'
+  if (tab.value === 'awaiting') return '暂无待顶班请假'
+  if (tab.value === 'withdraw') return '暂无待处理的撤回申请'
+  return '暂无已处理请假'
+})
 
 function fmt(value: string | null): string {
   return value ? dayjs(value).format('YYYY-MM-DD HH:mm') : ''
@@ -102,7 +110,9 @@ onMounted(load)
           <el-button v-if="row.status === 'pending'" text type="danger" @click.stop="quickReject(row)">
             驳回
           </el-button>
-          <el-button text type="primary" @click.stop="open(row)">查看详情</el-button>
+          <el-button text type="primary" @click.stop="open(row)">
+            {{ row.status === 'withdraw_pending' ? '处理撤回' : '查看详情' }}
+          </el-button>
         </template>
       </el-table-column>
     </el-table>

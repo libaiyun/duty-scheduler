@@ -56,6 +56,7 @@ const markLabel: Record<string, string> = {
 const leaveBlocked = computed(() => props.items.some((i) => !!i.leave_status))
 
 function actionKind(item: RosterItem): string {
+  if (item.leave_status === 'withdraw_pending') return '撤回处理中'
   if (item.leave_status === 'pending') return '请假待审批'
   if (item.leave_status) return '请假中'
   if (item.status === 'leave_pending') return '请假中'

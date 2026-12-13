@@ -162,7 +162,8 @@ async def create_leave(db: AsyncSession, person: Person, leave_type: str, reason
     return leave
 
 
-async def rollback_unstarted(db: AsyncSession, leave: LeaveRequest) -> list[str]:
+async def rollback_unstarted(db: AsyncSession, leave: LeaveRequest,
+                             reason: str = "请假已撤回") -> list[str]:
     """撤回/作废：仅回退未开始班次——撤销顶班任务、排班行恢复 scheduled、清 mark。"""
     items = (await db.execute(
         select(LeaveRequestItem).where(LeaveRequestItem.leave_request_id == leave.id)
@@ -181,6 +182,9 @@ async def rollback_unstarted(db: AsyncSession, leave: LeaveRequest) -> list[str]
         for c in coverages:
             if c.status in (CoverageStatus.pending, CoverageStatus.effective):
                 c.status = CoverageStatus.revoked
+                await notify(db, c.assignee_id, "coverage_revoked", "顶班已撤销",
+                             f"{ds.duty_date} {ds.shift_name} 的顶班已撤销（{reason}）",
+                             "coverage", c.id)
         ds.actual_person_id = ds.original_person_id
         ds.status = DutyStatus.scheduled
         ds.leave_request_id = None

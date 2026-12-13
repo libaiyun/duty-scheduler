@@ -44,7 +44,11 @@ const pendingCount = computed(() =>
   detail.value ? detail.value.total_shifts - detail.value.covered_shifts : 0,
 )
 
-const stepActive = computed(() => (status.value === 'approved' ? 3 : 1))
+const stepActive = computed(() => {
+  if (status.value === 'approved') return 3
+  if (['awaiting_coverage', 'withdraw_pending'].includes(status.value)) return 2
+  return 1
+})
 const stepStatus = computed(() =>
   ['rejected', 'withdrawn', 'voided'].includes(status.value) ? 'error' : 'process',
 )
@@ -94,21 +98,28 @@ async function run(fn: () => Promise<unknown>, message: string): Promise<void> {
 }
 
 async function assign(item: LeaveDetail['items'][number]): Promise<void> {
+  if (busy.value) return
   const personId = chosen.value[item.duty_shift_id]
   if (!personId) {
     ElMessage.warning('请先选择顶班人')
     return
   }
-  const result = await api.batchAssign(id.value, [{ duty_shift_id: item.duty_shift_id, assignee_id: personId }])
-  if (result.failed.length) {
-    ElMessage.warning(result.failed.map((f) => `${f.duty_date ?? ''} ${f.shift_name ?? ''}：${f.reason}`).join('；'))
-  } else {
-    ElMessage.success('已指派，等待顶班人确认')
+  busy.value = true
+  try {
+    const result = await api.batchAssign(id.value, [{ duty_shift_id: item.duty_shift_id, assignee_id: personId }])
+    if (result.failed.length) {
+      ElMessage.warning(result.failed.map((f) => `${f.duty_date ?? ''} ${f.shift_name ?? ''}：${f.reason}`).join('；'))
+    } else {
+      ElMessage.success('已指派，等待顶班人确认')
+    }
+    await load()
+  } finally {
+    busy.value = false
   }
-  await load()
 }
 
 async function assignAll(): Promise<void> {
+  if (busy.value) return
   if (!bulkAssignee.value) {
     ElMessage.warning('请先选择顶班人')
     return
@@ -121,13 +132,18 @@ async function assignAll(): Promise<void> {
     ElMessage.info('没有待指派的班次')
     return
   }
-  const result = await api.batchAssign(id.value, assignments)
-  if (result.failed.length) {
-    ElMessage.warning(result.failed.map((f) => `${f.duty_date ?? ''} ${f.shift_name ?? ''}：${f.reason}`).join('；'))
-  } else {
-    ElMessage.success('已批量指派')
+  busy.value = true
+  try {
+    const result = await api.batchAssign(id.value, assignments)
+    if (result.failed.length) {
+      ElMessage.warning(result.failed.map((f) => `${f.duty_date ?? ''} ${f.shift_name ?? ''}：${f.reason}`).join('；'))
+    } else {
+      ElMessage.success('已批量指派')
+    }
+    await load()
+  } finally {
+    busy.value = false
   }
-  await load()
 }
 
 async function reassign(item: LeaveDetail['items'][number]): Promise<void> {
@@ -223,6 +239,9 @@ onMounted(load)
               <el-tag size="small" :type="itemStatus(item).type">{{ itemStatus(item).text }}</el-tag>
               <span v-if="item.assignee_name" class="assignee">顶班：{{ item.assignee_name }}</span>
               <span v-if="item.forced" class="forced">强制</span>
+              <span v-if="item.started && item.coverage_status !== 'effective'" class="started-hint">
+                班次已开始，不可再变更
+              </span>
             </div>
           </div>
           <div v-if="canAssign && canOperateItem(item)" class="shift-ops">
@@ -344,6 +363,7 @@ onMounted(load)
 .shift-status { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 12px; }
 .assignee { color: #606266; }
 .forced { color: #e6a23c; }
+.started-hint { color: #e6a23c; }
 .shift-ops { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .bulk { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px;
   padding-top: 12px; border-top: 1px solid #f2f6fc; }
