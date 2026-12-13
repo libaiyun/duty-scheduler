@@ -119,11 +119,18 @@ async function onShiftClick(payload: { items: RosterItem[]; shiftDefId: number; 
   popoverGroup.value = payload.items
   if (payload.originalEvent) {
     const popoverW = 300 // 与 ShiftPopover min/max-width 对齐
-    const maxLeft = window.innerWidth - popoverW - 16
+    const popoverH = 280 // 估算最大高度（值班人 + 操作按钮）
+    const ev = payload.originalEvent
+    const maxLeft = Math.max(8, window.innerWidth - popoverW - 16)
+    // 下方空间不足则向上弹出，避免底部溢出可视区
+    let top = ev.clientY + 8
+    if (top + popoverH > window.innerHeight) {
+      top = Math.max(8, ev.clientY - popoverH - 8)
+    }
     popoverStyle.value = {
       position: 'fixed',
-      top: Math.min(payload.originalEvent.clientY + 8, window.innerHeight - 200) + 'px',
-      left: Math.min(payload.originalEvent.clientX + 8, maxLeft) + 'px',
+      top: top + 'px',
+      left: Math.max(8, Math.min(ev.clientX + 8, maxLeft)) + 'px',
       zIndex: '2000',
     }
   }
@@ -223,7 +230,7 @@ onBeforeUnmount(() => {
           style="width: 150px"
         />
         <el-button size="small" @click="gotoMonth(1)">下月 ›</el-button>
-        <el-button size="small" @click="gotoToday">📅 回到本月</el-button>
+        <el-button size="small" @click="gotoToday">本月</el-button>
       </div>
       <div class="toolbar-right">
         <el-button size="small" type="success" plain :loading="exporting" @click="exportRoster">
@@ -349,12 +356,13 @@ onBeforeUnmount(() => {
 
 .dot-conflict, .dot-leave, .dot-swap, .dot-cover, .dot-sub {
   display: inline-block;
-  width: 18px;
-  height: 18px;
-  line-height: 18px;
+  width: 20px;
+  height: 20px;
+  line-height: 20px;
   text-align: center;
   border-radius: 3px;
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 700;
   margin-right: 2px;
 }
 
