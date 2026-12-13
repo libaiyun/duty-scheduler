@@ -35,6 +35,7 @@ class DutyMark(str, enum.Enum):
 class LeaveStatus(str, enum.Enum):
     pending = "pending"
     awaiting_coverage = "awaiting_coverage"
+    withdraw_pending = "withdraw_pending"
     approved = "approved"
     rejected = "rejected"
     withdrawn = "withdrawn"

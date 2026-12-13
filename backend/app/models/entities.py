@@ -2,7 +2,7 @@ from datetime import date, datetime, time
 
 from sqlalchemy import (
     Boolean, Date, DateTime, Enum as SAEnum, ForeignKey, Integer, JSON, String, Text, Time,
-    UniqueConstraint,
+    UniqueConstraint, func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -148,6 +148,7 @@ class LeaveRequest(Base, TimestampMixin):
     status: Mapped[LeaveStatus] = mapped_column(SAEnum(LeaveStatus), default=LeaveStatus.pending)
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("persons.id"), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    reject_reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
 
 
 class LeaveRequestItem(Base):
@@ -251,3 +252,15 @@ class MiniappBindCode(Base):
     code: Mapped[str] = mapped_column(String(6), index=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class LeaveEvent(Base):
+    __tablename__ = "leave_events"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    leave_id: Mapped[int] = mapped_column(ForeignKey("leave_requests.id"), index=True)
+    type: Mapped[str] = mapped_column(String(30))
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("persons.id"), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

@@ -6,18 +6,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
 from app.models import (
-    Coverage, DutyShift, LeaveRequest, LeaveRequestItem, Message, Person,
+    Coverage, DutyShift, LeaveEvent, LeaveRequest, LeaveRequestItem, Message, Person,
     SubstituteRequest, SwapItem, SwapRequest,
 )
 from app.models.enums import (
-    CoverageStatus, DutyStatus, LeaveStatus, SubstituteStatus, SwapStatus,
+    CoverageStatus, DutyMark, DutyStatus, LeaveStatus, Role, SubstituteStatus, SwapStatus,
 )
 
 ACTIVE_LEAVE = (LeaveStatus.pending, LeaveStatus.awaiting_coverage, LeaveStatus.approved)
 TZ = ZoneInfo("Asia/Shanghai")
 
 
-def _started(ds: DutyShift) -> bool:
+def shift_started(ds: DutyShift) -> bool:
     now = datetime.now(TZ)
     start = datetime.combine(ds.duty_date, ds.start_time, tzinfo=TZ)
     return now >= start
@@ -48,7 +48,7 @@ async def _pending_change_shift_ids(db: AsyncSession) -> set[int]:
 
 
 def _skip_reason(ds: DutyShift, blocked: set[int], pending_changes: set[int]) -> str | None:
-    if _started(ds):
+    if shift_started(ds):
         return "已开始或已结束"
     if ds.id in pending_changes:
         return "已有待确认的换班/代班"
@@ -59,6 +59,39 @@ def _skip_reason(ds: DutyShift, blocked: set[int], pending_changes: set[int]) ->
     if ds.swap_request_id or ds.substitute_request_id:
         return "已有生效中变更"
     return None
+
+
+def log_event(db: AsyncSession, leave_id: int, type_: str,
+              actor_id: int | None = None, note: str | None = None) -> None:
+    db.add(LeaveEvent(leave_id=leave_id, type=type_, actor_id=actor_id, note=note))
+
+
+async def room_director_ids(db: AsyncSession, room_id: int) -> list[int]:
+    rows = (await db.execute(
+        select(Person.id).where(Person.room_id == room_id, Person.role == Role.director)
+    )).scalars().all()
+    return list(rows)
+
+
+async def leave_progress(db: AsyncSession, leave: LeaveRequest) -> tuple[int, int]:
+    """返回 (已覆盖班次数, 总班次数)。"""
+    items = (await db.execute(
+        select(LeaveRequestItem).where(LeaveRequestItem.leave_request_id == leave.id)
+    )).scalars().all()
+    covered = 0
+    for item in items:
+        ds = await db.get(DutyShift, item.duty_shift_id)
+        if ds is not None and ds.status == DutyStatus.covered:
+            covered += 1
+    return covered, len(items)
+
+
+async def derive_status(db: AsyncSession, leave: LeaveRequest) -> LeaveStatus:
+    """撤回被拒绝/本人撤销时，恢复状态由数据推导。"""
+    covered, total = await leave_progress(db, leave)
+    if total and covered == total:
+        return LeaveStatus.approved
+    return LeaveStatus.awaiting_coverage
 
 
 async def leave_options(db: AsyncSession, person: Person, date_from: date, date_to: date):
@@ -127,14 +160,18 @@ async def create_leave(db: AsyncSession, person: Person, leave_type: str, reason
     return leave
 
 
-async def rollback_unstarted(db: AsyncSession, leave: LeaveRequest) -> None:
-    """撤回/作废：仅回退未开始班次——撤销顶班任务、排班行恢复 scheduled。"""
+async def rollback_unstarted(db: AsyncSession, leave: LeaveRequest) -> list[str]:
+    """撤回/作废：仅回退未开始班次——撤销顶班任务、排班行恢复 scheduled、清 mark。"""
     items = (await db.execute(
         select(LeaveRequestItem).where(LeaveRequestItem.leave_request_id == leave.id)
     )).scalars().all()
+    skipped: list[str] = []
     for item in items:
         ds = await db.get(DutyShift, item.duty_shift_id)
-        if ds is None or _started(ds):
+        if ds is None:
+            continue
+        if shift_started(ds):
+            skipped.append(f"{ds.duty_date} {ds.shift_name}")
             continue
         coverages = (await db.execute(
             select(Coverage).where(Coverage.duty_shift_id == ds.id)
@@ -146,7 +183,9 @@ async def rollback_unstarted(db: AsyncSession, leave: LeaveRequest) -> None:
         ds.status = DutyStatus.scheduled
         ds.leave_request_id = None
         ds.coverage_id = None
+        ds.mark = DutyMark.none
     await db.flush()
+    return skipped
 
 
 async def notify(db: AsyncSession, person_id: int, type_: str, title: str, content: str,
