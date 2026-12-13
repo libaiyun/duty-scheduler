@@ -4,7 +4,7 @@ import { ElMessage } from 'element-plus'
 import { computed, onMounted, ref } from 'vue'
 
 import { api } from '@/api/endpoints'
-import type { CoverageOut, RosterItem, SubstituteOut, SwapOut, SwapShiftBrief } from '@/api/types'
+import type { CoverageOut, PersonOut, RosterItem, SubstituteOut, SwapOut, SwapShiftBrief } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -12,8 +12,7 @@ const swaps = ref<SwapOut[]>([])
 const substitutes = ref<SubstituteOut[]>([])
 const coverages = ref<CoverageOut[]>([])
 const allShifts = ref<RosterItem[]>([])
-const myShifts = ref<RosterItem[]>([])
-const form = ref<{ substitute_id: number | null; duty_shift_id: number | null }>({ substitute_id: null, duty_shift_id: null })
+const persons = ref<PersonOut[]>([])
 const tab = ref('pending')
 const busy = ref(false)
 
@@ -22,7 +21,7 @@ const myId = computed(() => auth.user?.id ?? 0)
 const pendingSwaps = computed(() => swaps.value.filter((s) => s.status === 'pending' && s.target_id === myId.value))
 const otherSwaps = computed(() => swaps.value.filter((s) => s.target_id !== myId.value))
 const pendingSubs = computed(() => substitutes.value.filter((s) => s.status === 'pending' && s.substitute_id === myId.value))
-const otherSubs = computed(() => substitutes.value.filter((s) => s.substitute_id !== myId.value))
+const mySubs = computed(() => substitutes.value.filter((s) => s.requester_id === myId.value))
 const pendingCovs = computed(() => coverages.value.filter((c) => c.status === 'pending' && c.assignee_id === myId.value))
 
 function shiftLabel(id: number): string {
@@ -55,6 +54,19 @@ function swapStatus(s: SwapOut): { text: string; type: TagType } {
   return SWAP_STATUS[s.status] ?? { text: '未知状态', type: 'info' }
 }
 
+const SUB_STATUS: Record<string, { text: string; type: TagType }> = {
+  pending: { text: '待确认', type: 'warning' },
+  effective: { text: '已生效', type: 'success' },
+  rejected: { text: '已拒绝', type: 'danger' },
+  cancelled: { text: '已取消', type: 'info' },
+}
+function subStatus(s: SubstituteOut): { text: string; type: TagType } {
+  return SUB_STATUS[s.status] ?? { text: '未知状态', type: 'info' }
+}
+function personName(id: number): string {
+  return persons.value.find((p) => p.id === id)?.name ?? '该同事'
+}
+
 const TZ = '+08:00'
 
 async function load(): Promise<void> {
@@ -66,16 +78,7 @@ async function load(): Promise<void> {
   const to = now.add(60, 'day').format('YYYY-MM-DD')
   const all = await api.roster(from, to)
   allShifts.value = all
-  myShifts.value = all.filter((r) => {
-    if (r.actual_person_id !== myId.value) return false
-    if (r.status !== 'scheduled' || r.mark !== 'none') return false
-    let end = dayjs(r.duty_date + 'T' + r.end_time + TZ)
-    if (r.end_time <= r.start_time) {
-      end = end.add(1, 'day')
-    }
-    if (end.isValid() && now.isAfter(end)) return false
-    return true
-  })
+  persons.value = await api.persons()
 }
 
 async function confirmSwap(id: number): Promise<void> {
@@ -138,21 +141,12 @@ async function rejectCov(id: number): Promise<void> {
   }
 }
 
-async function createSub(): Promise<void> {
+async function cancelSub(id: number): Promise<void> {
   if (busy.value) return
-  if (!form.value.substitute_id || !form.value.duty_shift_id) {
-    ElMessage.warning('请选择代班人与班次')
-    return
-  }
-  if (form.value.substitute_id === myId.value) {
-    ElMessage.warning('不可代班自己')
-    return
-  }
   busy.value = true
   try {
-    await api.createSubstitute(form.value.substitute_id, form.value.duty_shift_id)
-    ElMessage.success('代班申请已发送')
-    form.value = { substitute_id: null, duty_shift_id: null }
+    await api.cancelSubstitute(id)
+    ElMessage.success('已取消')
     await load()
   } finally {
     busy.value = false
@@ -239,23 +233,18 @@ onMounted(load)
           </div>
           <el-empty v-if="!otherSwaps.length" description="暂无换班申请" />
         </el-card>
-        <el-card header="发起代班" style="margin-top: 12px">
-          <el-form inline>
-            <el-form-item label="我的班次">
-              <el-select v-model="form.duty_shift_id" placeholder="选择班次" style="width: 220px">
-                <el-option v-for="s in myShifts" :key="s.id" :value="s.id"
-                           :label="`${s.duty_date} ${s.shift_name}`" />
-              </el-select>
-            </el-form-item>
-            <el-form-item label="代班人ID">
-              <el-input-number v-model="form.substitute_id" :min="1" :step="1"
-                               :disabled="busy || form.substitute_id === myId" />
-            </el-form-item>
-            <el-form-item>
-              <el-button type="primary" :loading="busy" @click="createSub">提交</el-button>
-            </el-form-item>
-          </el-form>
-          <div class="hint">可从「值班日志 / 排班日历」确认同事工号后填写人员 ID。</div>
+        <el-card header="我发起的代班" style="margin-top: 12px">
+          <div v-for="s in mySubs" :key="s.id" class="row">
+            <span>
+              {{ shiftLabel(s.duty_shift_id) }} · 代班人 {{ personName(s.substitute_id) }}
+              <el-tag size="small" :type="subStatus(s).type" class="status-tag">{{ subStatus(s).text }}</el-tag>
+            </span>
+            <el-button v-if="s.status === 'pending' || s.status === 'effective'" size="small"
+                       :loading="busy" @click="cancelSub(s.id)">
+              {{ s.status === 'effective' ? '撤销代班' : '取消' }}
+            </el-button>
+          </div>
+          <el-empty v-if="!mySubs.length" description="暂无代班申请" />
         </el-card>
       </el-tab-pane>
     </el-tabs>
