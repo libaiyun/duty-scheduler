@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { api } from '@/api/endpoints'
 import type { RosterItem } from '@/api/types'
@@ -20,15 +21,19 @@ const emit = defineEmits<{
   (e: 'submitted'): void
 }>()
 
+const router = useRouter()
+
 const dialogVisible = computed({
   get: () => props.visible,
   set: (v: boolean) => emit('update:visible', v),
 })
 
 const subId = ref<number | null>(null)
+const done = ref(false)
+const subName = computed(() => props.persons.find((p) => p.id === subId.value)?.name ?? '对方')
 
 watch(() => props.visible, (v) => {
-  if (v) { subId.value = null }
+  if (v) { subId.value = null; done.value = false }
 })
 
 async function submit() {
@@ -37,36 +42,69 @@ async function submit() {
     for (const it of props.shiftGroup) {
       await api.createSubstitute(subId.value, it.id)
     }
-    ElMessage.success('代班申请已提交')
     emit('submitted')
+    done.value = true
   } catch { /* axios interceptor handles errors */ }
+}
+
+function goChanges() {
+  dialogVisible.value = false
+  router.push('/changes')
 }
 </script>
 
 <template>
   <el-dialog v-model="dialogVisible" width="460px" :close-on-click-modal="false">
-    <template #header>找人代班</template>
+    <template #header>{{ done ? '代班已提交' : '找人代班' }}</template>
 
-    <div style="font-size:12px;color:#606266;margin-bottom:10px">
-      为以下班次找人代班：
-      <ul style="margin:6px 0;padding-left:20px">
-        <li v-for="it in shiftGroup" :key="it.id">
-          {{ it.duty_date }} {{ it.shift_name }} · {{ it.person_name }}
-        </li>
-      </ul>
+    <div v-if="!done">
+      <div style="font-size:12px;color:#606266;margin-bottom:10px">
+        为以下班次找人代班：
+        <ul style="margin:6px 0;padding-left:20px">
+          <li v-for="it in shiftGroup" :key="it.id">
+            {{ it.duty_date }} {{ it.shift_name }} · {{ it.person_name }}
+          </li>
+        </ul>
+      </div>
+
+      <div style="font-size:12px;color:#606266;margin:12px 0 6px">代班人（同机房活跃人员）：</div>
+      <el-radio-group v-model="subId" style="display:flex;flex-wrap:wrap;gap:6px">
+        <el-radio-button v-for="p in persons" :key="p.id" :value="p.id" size="small">
+          {{ p.name }}
+        </el-radio-button>
+      </el-radio-group>
+      <div v-if="!persons.length" style="font-size:12px;color:#909399">暂无可用人员</div>
     </div>
 
-    <div style="font-size:12px;color:#606266;margin:12px 0 6px">代班人（同机房活跃人员）：</div>
-    <el-radio-group v-model="subId" style="display:flex;flex-wrap:wrap;gap:6px">
-      <el-radio-button v-for="p in persons" :key="p.id" :value="p.id" size="small">
-        {{ p.name }}
-      </el-radio-button>
-    </el-radio-group>
-    <div v-if="!persons.length" style="font-size:12px;color:#909399">暂无可用人员</div>
+    <div v-else class="done-pane">
+      <div class="done-icon">✓</div>
+      <div class="done-title">代班申请已提交</div>
+      <div class="done-sub">等待 {{ subName }} 确认，已通知对方</div>
+      <ul class="done-list">
+        <li v-for="it in shiftGroup" :key="it.id">{{ it.duty_date }} {{ it.shift_name }} · 代班人 {{ subName }}</li>
+      </ul>
+      <div class="done-tip">可在「变更中心 → 我的申请」跟踪进度或撤销</div>
+    </div>
 
     <template #footer>
-      <el-button @click="emit('update:visible', false)">取消</el-button>
-      <el-button type="primary" :disabled="!subId" @click="submit">提交代班</el-button>
+      <template v-if="!done">
+        <el-button @click="emit('update:visible', false)">取消</el-button>
+        <el-button type="primary" :disabled="!subId" @click="submit">提交代班</el-button>
+      </template>
+      <template v-else>
+        <el-button @click="goChanges">去变更中心</el-button>
+        <el-button type="primary" @click="dialogVisible = false">完成</el-button>
+      </template>
     </template>
   </el-dialog>
 </template>
+
+<style scoped>
+.done-pane { text-align: center; padding: 8px 0 4px; }
+.done-icon { width: 44px; height: 44px; margin: 0 auto 10px; border-radius: 50%; background: #f0f9eb; color: #67c23a; font-size: 26px; line-height: 44px; }
+.done-title { font-size: 16px; font-weight: 600; color: #303133; }
+.done-sub { font-size: 13px; color: #909399; margin-top: 6px; }
+.done-list { list-style: none; padding: 0; margin: 14px 0 0; font-size: 13px; color: #606266; }
+.done-list li { padding: 4px 0; }
+.done-tip { font-size: 12px; color: #909399; margin-top: 14px; }
+</style>
