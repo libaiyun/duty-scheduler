@@ -74,7 +74,7 @@ async function loadPersons() {
   try {
     const list: PersonOut[] = await api.persons()
     persons.value = list
-      .filter(p => p.status === 'active')
+      .filter(p => p.status === 'active' && p.id !== myId.value)
       .map(p => ({ id: p.id, name: p.name }))
   } catch { /* ignore */ }
 }
@@ -136,7 +136,7 @@ function onPopoverAction(action: ShiftAction) {
       goSwapApply(popoverGroup.value)
       break
     case 'substitute': {
-      const mine = popoverGroup.value.filter((it) => it.original_person_id === myId.value)
+      const mine = popoverGroup.value.filter((it) => it.original_person_id === myId.value && it.actual_person_id === myId.value)
       if (!mine.length) {
         ElMessage.warning('只能对自己的原值班班次发起代班')
         break

@@ -35,6 +35,11 @@ const hasMyOriginalSlot = computed(() =>
   props.items.some((item) => item.original_person_id === props.myId),
 )
 
+/** 代班还要求班次当前仍由本人实际值班（未换出/代出/顶出） */
+const canSubstitute = computed(() =>
+  props.items.some((item) => item.original_person_id === props.myId && item.actual_person_id === props.myId),
+)
+
 const markLabel: Record<string, string> = {
   none: '',
   swap: '换班中',
@@ -52,7 +57,7 @@ const actions = computed(() => {
   const list: { kind: ShiftAction['kind']; label: string; icon: string }[] = [
     { kind: 'swap', label: '发起换班', icon: '🔄' },
   ]
-  if (hasMyOriginalSlot.value) {
+  if (canSubstitute.value) {
     list.push({ kind: 'substitute', label: '找人代班', icon: '↗' })
   }
   if (props.canRequestLeave && hasMyOriginalSlot.value) {
