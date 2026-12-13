@@ -3,6 +3,7 @@ import dayjs from 'dayjs'
 import { computed } from 'vue'
 
 import type { RosterItem } from '@/api/types'
+import { hm } from '@/utils/time'
 
 const props = defineProps<{
   month: string
@@ -58,12 +59,12 @@ function chipClass(item: RosterItem): string {
 
 function chipTitle(item: RosterItem): string {
   const next = item.end_time <= item.start_time ? '次日' : ''
-  return `${item.person_name} · ${item.shift_name} ${item.start_time}-${next}${item.end_time}`
+  return `${item.person_name} · ${item.shift_name} ${hm(item.start_time)}-${next}${hm(item.end_time)}`
 }
 
 function timeText(item: RosterItem): string {
   const next = item.end_time <= item.start_time ? '次日' : ''
-  return `${item.start_time}-${next}${item.end_time}`
+  return `${hm(item.start_time)}-${next}${hm(item.end_time)}`
 }
 </script>
 

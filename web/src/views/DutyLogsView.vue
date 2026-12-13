@@ -6,6 +6,7 @@ import { onMounted, ref } from 'vue'
 import { api } from '@/api/endpoints'
 import type { DutyLogOut, RosterItem } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
+import { hm } from '@/utils/time'
 
 const auth = useAuthStore()
 const logs = ref<DutyLogOut[]>([])
@@ -75,7 +76,7 @@ onMounted(load)
     <el-card v-if="todayShifts.length" style="margin-bottom: 12px">
       <template #header>今日可填写班次</template>
       <div v-for="s in todayShifts" :key="s.id" class="row">
-        <span>{{ s.shift_name }} {{ s.start_time }}-{{ s.end_time <= s.start_time ? '次日' : '' }}{{ s.end_time }}</span>
+        <span>{{ s.shift_name }} {{ hm(s.start_time) }}-{{ s.end_time <= s.start_time ? '次日' : '' }}{{ hm(s.end_time) }}</span>
         <el-button size="small" type="primary" @click="openCreate(s.id)">填写日志</el-button>
       </div>
     </el-card>

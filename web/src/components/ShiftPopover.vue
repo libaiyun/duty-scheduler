@@ -3,6 +3,7 @@ import dayjs from 'dayjs'
 import { computed } from 'vue'
 
 import type { RosterItem } from '@/api/types'
+import { hm } from '@/utils/time'
 
 export type ShiftAction =
   | { kind: 'swap' }
@@ -81,7 +82,7 @@ function onAction(kind: ShiftAction['kind']): void {
 
     <div class="shift-header" :style="{ borderLeftColor: first.color }">
       <span class="shift-name">{{ first.shift_name }}</span>
-      <span class="shift-time">{{ first.start_time }}-{{ first.end_time <= first.start_time ? '次日' : '' }}{{ first.end_time }}</span>
+      <span class="shift-time">{{ hm(first.start_time) }}-{{ first.end_time <= first.start_time ? '次日' : '' }}{{ hm(first.end_time) }}</span>
     </div>
 
     <div class="section">

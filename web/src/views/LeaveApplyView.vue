@@ -7,6 +7,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { api } from '@/api/endpoints'
 import type { LeaveOption, LeavePick } from '@/api/types'
 import CompactLeaveCalendar from '@/components/CompactLeaveCalendar.vue'
+import { hm } from '@/utils/time'
 
 type DateRange = [string, string]
 
@@ -286,7 +287,7 @@ onMounted(async () => {
             <div v-for="p in sortedSelected" :key="p.duty_shift_id" class="selected-row">
               <span class="sel-date">{{ p.duty_date.slice(5) }}</span>
               <span class="sel-shift">{{ p.shift_name }}</span>
-              <span class="sel-time">{{ p.start_time }}-{{ p.end_time }}</span>
+              <span class="sel-time">{{ hm(p.start_time) }}-{{ hm(p.end_time) }}</span>
               <el-button text size="small" @click="removePick(p)">×</el-button>
             </div>
           </div>

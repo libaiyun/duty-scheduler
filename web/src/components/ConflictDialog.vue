@@ -5,6 +5,7 @@ import { computed, ref, watch } from 'vue'
 
 import { api } from '@/api/endpoints'
 import type { RosterItem } from '@/api/types'
+import { hm } from '@/utils/time'
 
 const props = defineProps<{ visible: boolean }>()
 const emit = defineEmits<{
@@ -41,7 +42,7 @@ function fmtDate(d: string): string {
   return dayjs(d).format('MM-DD ddd')
 }
 function fmtTime(it: RosterItem): string {
-  return `${it.start_time}-${it.end_time <= it.start_time ? '次日' : ''}${it.end_time}`
+  return `${hm(it.start_time)}-${it.end_time <= it.start_time ? '次日' : ''}${hm(it.end_time)}`
 }
 
 async function resolveOne(it: RosterItem, action: 'keep' | 'apply') {

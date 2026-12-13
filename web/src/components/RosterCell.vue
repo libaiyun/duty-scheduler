@@ -3,6 +3,7 @@ import dayjs from 'dayjs'
 import { computed } from 'vue'
 
 import type { RosterItem } from '@/api/types'
+import { hm } from '@/utils/time'
 
 const props = defineProps<{
   day: dayjs.Dayjs
@@ -42,7 +43,7 @@ function hasMe(group: RosterItem[]): boolean {
 
 /** chip 的 tooltip：班次名 + 时间 */
 function chipTitle(group: RosterItem[]): string {
-  const time = `${group[0].shift_name} ${group[0].start_time}-${group[0].end_time <= group[0].start_time ? '次日' : ''}${group[0].end_time}`
+  const time = `${group[0].shift_name} ${hm(group[0].start_time)}-${group[0].end_time <= group[0].start_time ? '次日' : ''}${hm(group[0].end_time)}`
   return time
 }
 

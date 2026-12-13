@@ -3,6 +3,7 @@ import dayjs from 'dayjs'
 import { computed } from 'vue'
 
 import type { LeaveOption } from '@/api/types'
+import { hm } from '@/utils/time'
 
 interface DayShift {
   option: LeaveOption
@@ -65,7 +66,7 @@ function isWeekend(day: dayjs.Dayjs): boolean {
 
 function timeText(option: LeaveOption): string {
   const nextDay = option.end_time <= option.start_time ? '次日' : ''
-  return `${option.start_time}-${nextDay}${option.end_time}`
+  return `${hm(option.start_time)}-${nextDay}${hm(option.end_time)}`
 }
 
 function onClickShift(item: DayShift) {
