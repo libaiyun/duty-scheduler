@@ -3,6 +3,7 @@ import dayjs from 'dayjs'
 import { computed } from 'vue'
 
 import type { RosterItem } from '@/api/types'
+import { cornerMark, groupByShiftDef, groupHasMe } from '@/utils/roster'
 import { hm } from '@/utils/time'
 
 const props = defineProps<{
@@ -25,36 +26,17 @@ const isWeekend = computed(() => {
 })
 
 /** 按 shift_def_id 聚合，再按 start_time 排序 */
-const groups = computed(() => {
-  const map = new Map<number, RosterItem[]>()
-  for (const it of props.items) {
-    if (!map.has(it.shift_def_id)) map.set(it.shift_def_id, [])
-    map.get(it.shift_def_id)!.push(it)
-  }
-  return Array.from(map.values()).sort((a, b) =>
-    a[0].start_time.localeCompare(b[0].start_time),
-  )
-})
+const groups = computed(() => groupByShiftDef(props.items))
 
 /** 这个 group 里是否有我 */
 function hasMe(group: RosterItem[]): boolean {
-  return group.some((p) => p.actual_person_id === props.myId)
+  return groupHasMe(group, props.myId)
 }
 
 /** chip 的 tooltip：班次名 + 时间 */
 function chipTitle(group: RosterItem[]): string {
   const time = `${group[0].shift_name} ${hm(group[0].start_time)}-${group[0].end_time <= group[0].start_time ? '次日' : ''}${hm(group[0].end_time)}`
   return time
-}
-
-/** 状态角标 */
-function cornerMark(group: RosterItem[]): string {
-  if (group.some((p) => p.status === 'conflict')) return '⚠'
-  if (group.some((p) => p.status === 'leave_pending')) return '假'
-  if (group.some((p) => p.mark === 'swap')) return '↔'
-  if (group.some((p) => p.mark === 'cover')) return '↑'
-  if (group.some((p) => p.mark === 'substitute')) return '→'
-  return ''
 }
 
 /** chip 样式对象 */
@@ -68,6 +50,8 @@ function chipStyle(group: RosterItem[]): Record<string, string> {
 }
 
 function onChipClick(group: RosterItem[], e?: MouseEvent): void {
+  // 跨月日期仅作展示，不响应操作，避免误点到上/下月的班次
+  if (isOutside.value) return
   emit('shift-click', { items: group, shiftDefId: group[0].shift_def_id, originalEvent: e })
 }
 </script>
@@ -86,10 +70,11 @@ function onChipClick(group: RosterItem[], e?: MouseEvent): void {
     <div v-for="group in groups" :key="group[0].shift_def_id"
          class="chip" :class="{
            mine: hasMe(group),
+           locked: isOutside,
            highlighted: highlightedKeys.has(day.format('YYYY-MM-DD') + '-' + group[0].shift_def_id),
          }"
          :style="chipStyle(group)"
-         :title="chipTitle(group)"
+         :title="isOutside ? '非本月，仅展示' : chipTitle(group)"
          @click="onChipClick(group, $event)">
       <span v-if="cornerMark(group)" class="corner">{{ cornerMark(group) }}</span>
       <span class="shift-name">{{ group[0].shift_name }}</span>
@@ -172,6 +157,11 @@ function onChipClick(group: RosterItem[], e?: MouseEvent): void {
 
 .chip.mine {
   outline: 1.5px dashed currentColor;
+}
+
+.chip.locked {
+  pointer-events: none;
+  cursor: default;
 }
 
 .chip.highlighted {

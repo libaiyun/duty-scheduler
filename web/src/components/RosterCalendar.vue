@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import dayjs from 'dayjs'
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 
 import type { RosterItem } from '@/api/types'
 import RosterCell from './RosterCell.vue'
+import RosterDayList from './RosterDayList.vue'
 
 const props = defineProps<{
   month: string            // 'YYYY-MM' format
-  items: RosterItem[]      // ALL items for the visible 6-week window
+  items: RosterItem[]      // ALL items for the visible window
   myId: number
   highlightedKeys: Set<string>
 }>()
@@ -18,10 +19,18 @@ const emit = defineEmits<{
 
 const monthStart = computed(() => dayjs(props.month + '-01'))
 
-/** 6 周 × 7 天 — 从当月第一天所在周的周一开始 */
+/** 窄屏改用按日列表，避免 7 列挤压导致人名截断 */
+const isMobile = ref(window.innerWidth < 768)
+function onResize(): void { isMobile.value = window.innerWidth < 768 }
+onMounted(() => window.addEventListener('resize', onResize))
+onBeforeUnmount(() => window.removeEventListener('resize', onResize))
+
+/** 只渲染实际需要的 5~6 周，避免尾部整行空白 */
 const weeks = computed(() => {
   const start = monthStart.value.startOf('week')
-  return Array.from({ length: 6 }, (_, wi) =>
+  const end = monthStart.value.endOf('month').endOf('week')
+  const n = Math.ceil((end.diff(start, 'day') + 1) / 7)
+  return Array.from({ length: n }, (_, wi) =>
     Array.from({ length: 7 }, (_, di) => start.add(wi * 7 + di, 'day')),
   )
 })
@@ -42,7 +51,14 @@ function onShiftClick(day: dayjs.Dayjs, group: { items: RosterItem[]; shiftDefId
 </script>
 
 <template>
-  <div class="calendar">
+  <RosterDayList
+    v-if="isMobile"
+    :month="month"
+    :items="items"
+    :my-id="myId"
+    @shift-click="emit('shift-click', $event)"
+  />
+  <div v-else class="calendar">
     <div class="weekday" v-for="(w, idx) in ['一', '二', '三', '四', '五', '六', '日']" :key="w"
          :class="{ weekend: idx >= 5 }">
       {{ w }}
