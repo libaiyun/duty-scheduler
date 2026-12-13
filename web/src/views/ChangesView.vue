@@ -162,7 +162,10 @@ onMounted(load)
       <el-tab-pane label="待我确认" name="pending">
         <el-card v-if="pendingCovs.length" header="顶班待确认">
           <div v-for="c in pendingCovs" :key="c.id" class="row">
-            <span>{{ shiftLabel(c.duty_shift_id) }} · 顶班</span>
+            <span>
+              {{ c.duty_date }} {{ c.shift_name }} {{ c.start_time }}-{{ c.end_time }}
+              · 替 {{ c.leave_person_name }}（{{ c.leave_type }}）
+            </span>
             <div>
               <el-button size="small" type="primary" :loading="busy" @click="confirmCov(c.id)">确认</el-button>
               <el-button size="small" :disabled="busy" @click="rejectCov(c.id)">拒绝</el-button>

@@ -105,6 +105,8 @@ export interface RosterItem {
   leave_request_id: number | null
   coverage_id: number | null
   conflict_reason: string | null
+  leave_status: string | null
+  leave_id: number | null
   person_name: string
   original_person_name: string | null
 }
@@ -129,12 +131,58 @@ export interface LeavePick {
 export interface LeaveOut {
   id: number
   person_id: number
+  person_name: string
   leave_type: string
   reason: string
   date_from: string
   date_to: string
   status: string
+  reject_reason: string | null
+  total_shifts: number
+  covered_shifts: number
+  created_at: string | null
   items: { duty_shift_id: number; duty_date: string; shift_name: string }[]
+}
+
+export interface LeaveDetailItem {
+  duty_shift_id: number
+  duty_date: string
+  shift_name: string
+  start_time: string
+  end_time: string
+  started: boolean
+  coverage_id: number | null
+  coverage_status: string | null
+  assignee_id: number | null
+  assignee_name: string | null
+  forced: boolean
+}
+
+export interface LeaveEvent {
+  id: number
+  type: string
+  actor_id: number | null
+  actor_name: string | null
+  note: string | null
+  created_at: string
+}
+
+export interface LeaveDetail {
+  id: number
+  person_id: number
+  person_name: string
+  leave_type: string
+  reason: string
+  date_from: string
+  date_to: string
+  status: string
+  reject_reason: string | null
+  approved_at: string | null
+  created_at: string | null
+  total_shifts: number
+  covered_shifts: number
+  items: LeaveDetailItem[]
+  events: LeaveEvent[]
 }
 
 export interface Candidate {
@@ -145,19 +193,37 @@ export interface Candidate {
   conflict: boolean
 }
 
+export interface CoverageBrief {
+  id: number
+  assignee_id: number
+  assignee_name: string
+  status: string
+  forced: boolean
+}
+
 export interface ShiftCandidates {
   duty_shift_id: number
   duty_date: string
   shift_name: string
   candidates: Candidate[]
+  coverage: CoverageBrief | null
 }
 
 export interface CoverageOut {
   id: number
+  leave_request_id: number
   duty_shift_id: number
   assignee_id: number
-  status: string
+  assigned_by: number
   forced: boolean
+  status: string
+  confirmed_at: string | null
+  duty_date: string | null
+  shift_name: string
+  start_time: string
+  end_time: string
+  leave_person_name: string
+  leave_type: string
 }
 
 export interface SwapShiftBrief {

@@ -3,7 +3,7 @@ import dayjs from 'dayjs'
 import { computed } from 'vue'
 
 import type { RosterItem } from '@/api/types'
-import { cornerMark, groupByShiftDef, groupHasMe } from '@/utils/roster'
+import { cornerMark, groupByShiftDef, groupHasMe, groupHasPendingLeave } from '@/utils/roster'
 import { hm } from '@/utils/time'
 
 const props = defineProps<{
@@ -78,7 +78,8 @@ function onChip(day: dayjs.Dayjs, group: RosterItem[], e: MouseEvent): void {
           <div class="b-top">
             <span class="b-name">{{ group[0].shift_name }}</span>
             <span class="b-time">{{ timeText(group) }}</span>
-            <span v-if="cornerMark(group)" class="b-mark">{{ cornerMark(group) }}</span>
+            <span v-if="cornerMark(group)" class="b-mark"
+                  :class="{ pending: groupHasPendingLeave(group) }">{{ cornerMark(group) }}</span>
           </div>
           <div class="b-persons">
             <template v-for="(p, idx) in group" :key="p.id">
@@ -187,6 +188,9 @@ function onChip(day: dayjs.Dayjs, group: RosterItem[], e: MouseEvent): void {
   font-size: 11px;
   color: #e6a23c;
   margin-left: auto;
+}
+.b-mark.pending {
+  color: #909399;
 }
 .b-persons {
   font-size: 12px;

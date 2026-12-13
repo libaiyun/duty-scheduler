@@ -5,10 +5,8 @@ import { useRouter } from 'vue-router'
 
 import { api } from '@/api/endpoints'
 import type { MessageOut } from '@/api/types'
-import { useAuthStore } from '@/stores/auth'
 
 const router = useRouter()
-const auth = useAuthStore()
 const rows = ref<MessageOut[]>([])
 const unreadOnly = ref(false)
 
@@ -17,8 +15,8 @@ async function load(): Promise<void> {
 }
 
 function jump(row: MessageOut): void {
-  if (row.ref_type === 'leave') {
-    router.push(auth.isDirector ? '/approval' : '/leaves')
+  if (row.ref_type === 'leave' && row.ref_id) {
+    router.push(`/leaves/${row.ref_id}`)
   } else if (['swap', 'substitute', 'coverage'].includes(row.ref_type ?? '')) {
     router.push('/changes')
   }

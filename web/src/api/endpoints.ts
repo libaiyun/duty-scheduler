@@ -1,6 +1,6 @@
 import http from './client'
 import type {
-  AttendanceOut, CoverageOut, DashboardOut, DutyLogOut, LeaveOption, LeaveOut, MessageOut,
+  AttendanceOut, CoverageOut, DashboardOut, DutyLogOut, LeaveDetail, LeaveOption, LeaveOut, MessageOut,
   PersonOut, RosterItem, ShiftCandidates, ShiftOut, SubstituteCandidate, SubstituteOut, SwapOut,
   TemplateIn, TemplateOut, TemplateVersionOut, TokenOut, VersionCreateIn,
 } from './types'
@@ -33,9 +33,18 @@ export const api = {
   createLeave: (payload: {
     leave_type: string; reason: string; shift_ids?: number[]; date_from?: string; date_to?: string
   }) => http.post<LeaveOut>('/leaves', payload).then((r) => r.data),
-  myLeaves: () => http.get<LeaveOut[]>('/leaves').then((r) => r.data),
+  myLeaves: (status?: string) =>
+    http.get<LeaveOut[]>('/leaves', { params: { status } }).then((r) => r.data),
+  leaveDetail: (id: number) => http.get<LeaveDetail>(`/leaves/${id}`).then((r) => r.data),
   withdrawLeave: (id: number) => http.post<LeaveOut>(`/leaves/${id}/withdraw`).then((r) => r.data),
-  rejectLeave: (id: number) => http.post<LeaveOut>(`/leaves/${id}/reject`).then((r) => r.data),
+  agreeWithdrawLeave: (id: number) =>
+    http.post<LeaveOut>(`/leaves/${id}/withdraw/agree`).then((r) => r.data),
+  rejectWithdrawLeave: (id: number) =>
+    http.post<LeaveOut>(`/leaves/${id}/withdraw/reject`).then((r) => r.data),
+  cancelWithdrawLeave: (id: number) =>
+    http.post<LeaveOut>(`/leaves/${id}/withdraw/cancel`).then((r) => r.data),
+  rejectLeave: (id: number, reason: string) =>
+    http.post<LeaveOut>(`/leaves/${id}/reject`, { reason }).then((r) => r.data),
   voidLeave: (id: number) => http.post<LeaveOut>(`/leaves/${id}/void`).then((r) => r.data),
 
   coverageCandidates: (leaveId: number) =>
@@ -44,7 +53,7 @@ export const api = {
   leaveCoverages: (leaveId: number) =>
     http.get<CoverageOut[]>(`/leaves/${leaveId}/coverages`).then((r) => r.data),
   batchAssign: (leaveId: number, assignments: { duty_shift_id: number; assignee_id: number }[]) =>
-    http.post<{ succeeded: number[]; failed: { duty_shift_id: number; reason: string }[] }>(
+    http.post<{ succeeded: number[]; failed: { duty_shift_id: number; duty_date?: string; shift_name?: string; reason: string }[] }>(
       `/leaves/${leaveId}/coverages/batch-assign`, { assignments },
     ).then((r) => r.data),
   reassign: (coverageId: number, assigneeId: number) =>
@@ -91,6 +100,7 @@ export const api = {
 
   messages: (unreadOnly = false) =>
     http.get<MessageOut[]>('/messages', { params: { unread_only: unreadOnly } }).then((r) => r.data),
+  unreadCount: () => http.get<{ count: number }>('/messages/unread-count').then((r) => r.data),
   readMessage: (id: number) => http.post<MessageOut>(`/messages/${id}/read`).then((r) => r.data),
   readAllMessages: () => http.post('/messages/read-all').then((r) => r.data),
 

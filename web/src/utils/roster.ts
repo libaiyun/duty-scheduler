@@ -15,9 +15,15 @@ export function groupHasMe(group: RosterItem[], myId: number): boolean {
   return group.some((p) => p.actual_person_id === myId)
 }
 
-/** 状态角标：冲突 > 请假 > 换班 > 顶班 > 代班 */
+/** 组内是否有待审批请假 */
+export function groupHasPendingLeave(group: RosterItem[]): boolean {
+  return group.some((p) => p.leave_status === 'pending')
+}
+
+/** 状态角标：冲突 > 待审批假 > 请假 > 换班 > 顶班 > 代班 */
 export function cornerMark(group: RosterItem[]): string {
   if (group.some((p) => p.status === 'conflict')) return '⚠'
+  if (groupHasPendingLeave(group)) return '假'
   if (group.some((p) => p.status === 'leave_pending')) return '假'
   if (group.some((p) => p.mark === 'swap')) return '↔'
   if (group.some((p) => p.mark === 'cover')) return '↑'

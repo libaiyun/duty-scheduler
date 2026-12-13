@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
+import { api } from '@/api/endpoints'
 import { useAuthStore } from '@/stores/auth'
 
 const auth = useAuthStore()
@@ -9,11 +10,25 @@ const router = useRouter()
 const route = useRoute()
 const isMobile = ref(window.innerWidth < 768)
 const collapsed = ref(isMobile.value) // 窄屏默认收起侧边栏，避免遮挡内容
+const unread = ref(0)
 
 function onResize(): void { isMobile.value = window.innerWidth < 768 }
 function onMenuSelect(): void { if (isMobile.value) collapsed.value = true }
-onMounted(() => window.addEventListener('resize', onResize))
+
+async function loadUnread(): Promise<void> {
+  try {
+    unread.value = (await api.unreadCount()).count
+  } catch {
+    unread.value = 0
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('resize', onResize)
+  loadUnread()
+})
 onBeforeUnmount(() => window.removeEventListener('resize', onResize))
+watch(() => route.fullPath, loadUnread)
 
 const roleLabel: Record<string, string> = {
   operator: '值机员', maintenance: '检修班', director: '机房主任', admin: '管理员',
@@ -71,7 +86,10 @@ function logout(): void {
     <el-aside v-if="!collapsed" class="aside" width="200px">
       <div class="brand">值班管理</div>
       <el-menu :default-active="route.path" router background-color="#1f2d3d" text-color="#cfd8e3" active-text-color="#409eff" @select="onMenuSelect">
-        <el-menu-item v-for="item in menus" :key="item.path" :index="item.path">{{ item.label }}</el-menu-item>
+        <el-menu-item v-for="item in menus" :key="item.path" :index="item.path">
+          <span class="menu-label">{{ item.label }}</span>
+          <el-badge v-if="item.path === '/messages' && unread" :value="unread" class="menu-badge" />
+        </el-menu-item>
       </el-menu>
     </el-aside>
     <div v-if="isMobile && !collapsed" class="mask" @click="collapsed = true" />
@@ -82,6 +100,9 @@ function logout(): void {
           <span class="title">{{ route.meta.title }}</span>
         </div>
         <div class="right">
+          <el-badge :value="unread" :hidden="!unread">
+            <el-button text @click="router.push('/messages')">🔔 消息</el-button>
+          </el-badge>
           <span class="who">{{ auth.user?.username }}（{{ roleLabel[auth.user?.role ?? ''] }}）</span>
           <el-button text type="primary" @click="logout">退出</el-button>
         </div>
@@ -103,6 +124,8 @@ function logout(): void {
 .title { font-weight: 600; }
 .right { display: flex; align-items: center; gap: 8px; }
 .who { color: #606266; font-size: 13px; }
+.menu-label { flex: 1; }
+.menu-badge { display: inline-flex; }
 .mask { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.3); z-index: 5; }
 @media (max-width: 768px) {
   .aside { position: fixed; z-index: 10; height: 100%; }

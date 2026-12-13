@@ -192,13 +192,13 @@ async function submit() {
   if (!selected.value.length || submitting.value) return
   submitting.value = true
   try {
-    await api.createLeave({
+    const created = await api.createLeave({
       leave_type: leaveType.value,
       reason: remark.value.trim() || leaveType.value,
       shift_ids: selected.value.map((p) => p.duty_shift_id),
     })
-    ElMessage.success('请假已提交，等待顶班')
-    router.push({ name: 'roster' })
+    ElMessage.success('请假已提交')
+    router.push({ name: 'leave-detail', params: { id: created.id }, query: { submitted: '1' } })
   } finally {
     submitting.value = false
   }

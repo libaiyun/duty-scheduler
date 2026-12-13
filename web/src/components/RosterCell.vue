@@ -3,7 +3,7 @@ import dayjs from 'dayjs'
 import { computed } from 'vue'
 
 import type { RosterItem } from '@/api/types'
-import { cornerMark, groupByShiftDef, groupHasMe } from '@/utils/roster'
+import { cornerMark, groupByShiftDef, groupHasMe, groupHasPendingLeave } from '@/utils/roster'
 import { hm } from '@/utils/time'
 
 const props = defineProps<{
@@ -36,7 +36,7 @@ function hasMe(group: RosterItem[]): boolean {
 /** chip 的 tooltip：班次名 + 时间 */
 function chipTitle(group: RosterItem[]): string {
   const time = `${group[0].shift_name} ${hm(group[0].start_time)}-${group[0].end_time <= group[0].start_time ? '次日' : ''}${hm(group[0].end_time)}`
-  return time
+  return groupHasPendingLeave(group) ? `${time} · 请假待审批` : time
 }
 
 /** chip 样式对象 */
@@ -71,6 +71,7 @@ function onChipClick(group: RosterItem[], e?: MouseEvent): void {
          class="chip" :class="{
            mine: hasMe(group),
            locked: isOutside,
+           'leave-pending': groupHasPendingLeave(group),
            highlighted: highlightedKeys.has(day.format('YYYY-MM-DD') + '-' + group[0].shift_def_id),
          }"
          :style="chipStyle(group)"
@@ -162,6 +163,14 @@ function onChipClick(group: RosterItem[], e?: MouseEvent): void {
 .chip.locked {
   pointer-events: none;
   cursor: default;
+}
+
+.chip.leave-pending {
+  outline: 1px dashed #c0c4cc;
+}
+
+.chip.leave-pending .corner {
+  color: #909399;
 }
 
 .chip.highlighted {

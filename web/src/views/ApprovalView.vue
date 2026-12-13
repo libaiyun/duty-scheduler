@@ -1,137 +1,147 @@
 <script setup lang="ts">
+import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 
 import { api } from '@/api/endpoints'
-import type { CoverageOut, LeaveOut, ShiftCandidates } from '@/api/types'
+import type { LeaveOut } from '@/api/types'
+import { LEAVE_STATUS_TAG, leaveStatusText } from '@/utils/leave'
 
-const leaves = ref<LeaveOut[]>([])
-const active = ref<LeaveOut | null>(null)
-const candidates = ref<ShiftCandidates[]>([])
-const coverages = ref<CoverageOut[]>([])
-const chosen = ref<Record<number, number | null>>({})
+type ChipKey = 'pending' | 'awaiting' | 'done'
+
+const router = useRouter()
+const rows = ref<LeaveOut[]>([])
 const loading = ref(false)
+const tab = ref<ChipKey>('pending')
+
+const chips: { key: ChipKey; label: string }[] = [
+  { key: 'pending', label: '待审批' },
+  { key: 'awaiting', label: '待顶班' },
+  { key: 'done', label: '已处理' },
+]
+
+const counts = computed<Record<ChipKey, number>>(() => ({
+  pending: rows.value.filter((r) => r.status === 'pending').length,
+  awaiting: rows.value.filter((r) => ['awaiting_coverage', 'withdraw_pending'].includes(r.status)).length,
+  done: rows.value.filter((r) => ['approved', 'rejected', 'withdrawn', 'voided'].includes(r.status)).length,
+}))
+
+const filtered = computed(() => {
+  if (tab.value === 'pending') return rows.value.filter((r) => r.status === 'pending')
+  if (tab.value === 'awaiting') {
+    return rows.value.filter((r) => ['awaiting_coverage', 'withdraw_pending'].includes(r.status))
+  }
+  return rows.value.filter((r) => ['approved', 'rejected', 'withdrawn', 'voided'].includes(r.status))
+})
+
+const emptyText = computed(() =>
+  tab.value === 'pending' ? '暂无待审批请假' : tab.value === 'awaiting' ? '暂无待顶班请假' : '暂无已处理请假',
+)
+
+function fmt(value: string | null): string {
+  return value ? dayjs(value).format('YYYY-MM-DD HH:mm') : ''
+}
 
 async function load(): Promise<void> {
   loading.value = true
   try {
-    leaves.value = await api.myLeaves()
+    rows.value = await api.myLeaves()
   } finally {
     loading.value = false
   }
 }
 
-async function open(leave: LeaveOut): Promise<void> {
-  active.value = leave
-  chosen.value = {}
-  candidates.value = await api.coverageCandidates(leave.id)
-  coverages.value = await api.leaveCoverages(leave.id)
+function open(row: LeaveOut): void {
+  router.push({ name: 'leave-detail', params: { id: row.id } })
 }
 
-async function assign(): Promise<void> {
-  if (!active.value) return
-  const assignments = Object.entries(chosen.value)
-    .filter(([, personId]) => personId !== null)
-    .map(([shiftId, personId]) => ({ duty_shift_id: Number(shiftId), assignee_id: personId as number }))
-  if (!assignments.length) {
-    ElMessage.warning('请先为班次选择顶班人')
-    return
-  }
-  const result = await api.batchAssign(active.value.id, assignments)
-  if (result.failed.length) {
-    ElMessage.warning(`部分失败：${result.failed.map((f) => f.reason).join('；')}`)
-  } else {
-    ElMessage.success('顶班任务已下发，等待确认')
-  }
-  await load()
-  await open(active.value)
-}
-
-async function reject(leave: LeaveOut): Promise<void> {
-  await ElMessageBox.confirm('确认驳回该请假？', '驳回请假')
-  await api.rejectLeave(leave.id)
+async function quickReject(row: LeaveOut): Promise<void> {
+  const { value } = await ElMessageBox.prompt('请输入驳回原因（必填）', '驳回请假', {
+    inputType: 'textarea',
+    inputValidator: (v: string) => (v && v.trim() ? true : '请填写驳回原因'),
+  })
+  await api.rejectLeave(row.id, value.trim())
   ElMessage.success('已驳回')
   await load()
-}
-
-async function voidLeave(leave: LeaveOut): Promise<void> {
-  await ElMessageBox.confirm('作废后未开始班次将回退，确认操作？', '作废请假')
-  await api.voidLeave(leave.id)
-  ElMessage.success('已作废')
-  await load()
-}
-
-async function force(coverageId: number): Promise<void> {
-  await api.forceCoverage(coverageId)
-  ElMessage.success('已强制生效')
-  await open(active.value!)
-}
-
-async function revoke(coverageId: number): Promise<void> {
-  await api.revokeCoverage(coverageId)
-  ElMessage.success('已撤销顶班')
-  await open(active.value!)
 }
 
 onMounted(load)
 </script>
 
 <template>
-  <div class="page" v-loading="loading">
+  <div v-loading="loading" class="page">
     <div class="page-title"><h3>审批与顶班</h3></div>
-    <el-table :data="leaves">
+
+    <div class="chips">
+      <button v-for="c in chips" :key="c.key" class="chip" :class="{ active: tab === c.key }"
+              @click="tab = c.key">
+        {{ c.label }}<b>{{ counts[c.key] }}</b>
+      </button>
+    </div>
+
+    <el-table :data="filtered" class="desktop" @row-click="open">
       <el-table-column prop="id" label="单号" width="70" />
-      <el-table-column prop="date_from" label="开始" width="110" />
-      <el-table-column prop="date_to" label="结束" width="110" />
-      <el-table-column prop="leave_type" label="类型" width="90" />
-      <el-table-column prop="reason" label="原因" />
-      <el-table-column prop="status" label="状态" width="110" />
-      <el-table-column label="操作" width="220">
+      <el-table-column prop="person_name" label="申请人" width="100" />
+      <el-table-column label="日期范围" width="200">
+        <template #default="{ row }">{{ row.date_from }} ~ {{ row.date_to }}</template>
+      </el-table-column>
+      <el-table-column label="班次进度" width="110">
+        <template #default="{ row }">{{ row.covered_shifts }}/{{ row.total_shifts }}</template>
+      </el-table-column>
+      <el-table-column label="状态" width="110">
         <template #default="{ row }">
-          <el-button v-if="row.status === 'pending'" text type="danger" @click="reject(row)">驳回</el-button>
-          <el-button text type="primary" @click="open(row)">顶班指派</el-button>
-          <el-button v-if="['awaiting_coverage', 'approved'].includes(row.status)"
-                     text type="warning" @click="voidLeave(row)">作废</el-button>
+          <el-tag :type="LEAVE_STATUS_TAG[row.status] ?? 'info'">{{ leaveStatusText(row.status) }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="提交时间" width="150">
+        <template #default="{ row }">{{ fmt(row.created_at) }}</template>
+      </el-table-column>
+      <el-table-column label="操作" width="140">
+        <template #default="{ row }">
+          <el-button v-if="row.status === 'pending'" text type="danger" @click.stop="quickReject(row)">
+            驳回
+          </el-button>
+          <el-button text type="primary" @click.stop="open(row)">查看详情</el-button>
         </template>
       </el-table-column>
     </el-table>
 
-    <el-drawer :model-value="!!active" :title="`顶班指派 · 请假单 #${active?.id}`" size="620px"
-               @update:model-value="active = null">
-      <div v-for="shift in candidates" :key="shift.duty_shift_id" class="shift-block">
-        <div class="shift-head">
-          <b>{{ shift.duty_date }} {{ shift.shift_name }}</b>
-          <el-select v-model="chosen[shift.duty_shift_id]" placeholder="选择顶班人" size="small" style="width: 200px">
-            <el-option v-for="c in shift.candidates" :key="c.person_id"
-                       :label="`${c.name}（30天顶班${c.coverage_30d}次${c.conflict ? '，冲突' : ''}${c.holiday ? '，节假日' : ''}）`"
-                       :value="c.person_id" :disabled="c.conflict" />
-          </el-select>
+    <div class="mobile">
+      <el-card v-for="row in filtered" :key="row.id" class="leave-card" @click="open(row)">
+        <div class="card-head">
+          <b>{{ row.person_name }}</b>
+          <el-tag size="small" :type="LEAVE_STATUS_TAG[row.status] ?? 'info'">{{ leaveStatusText(row.status) }}</el-tag>
         </div>
-      </div>
-      <el-empty v-if="!candidates.length" description="没有待指派的班次" />
-      <div class="drawer-footer">
-        <el-button type="primary" @click="assign">批量指派</el-button>
-      </div>
+        <div class="card-line">{{ row.date_from }} ~ {{ row.date_to }}</div>
+        <div class="card-line">班次进度 {{ row.covered_shifts }}/{{ row.total_shifts }}</div>
+        <div class="card-line muted">提交 {{ fmt(row.created_at) }}</div>
+        <div v-if="row.status === 'pending'" class="card-ops">
+          <el-button size="small" type="danger" @click.stop="quickReject(row)">驳回</el-button>
+        </div>
+      </el-card>
+    </div>
 
-      <el-divider>已下发的顶班任务</el-divider>
-      <el-table :data="coverages" size="small">
-        <el-table-column prop="id" label="#" width="60" />
-        <el-table-column prop="duty_shift_id" label="班次" width="80" />
-        <el-table-column prop="assignee_id" label="顶班人" width="90" />
-        <el-table-column prop="status" label="状态" width="100" />
-        <el-table-column label="操作">
-          <template #default="{ row }">
-            <el-button v-if="row.status === 'pending'" text type="warning" @click="force(row.id)">强制生效</el-button>
-            <el-button v-if="row.status === 'effective'" text type="danger" @click="revoke(row.id)">撤销</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-    </el-drawer>
+    <el-empty v-if="!filtered.length" :description="emptyText" />
   </div>
 </template>
 
 <style scoped>
-.shift-block { border-bottom: 1px dashed #ebeef5; padding: 10px 0; }
-.shift-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.drawer-footer { margin-top: 16px; text-align: right; }
+.chips { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.chip { border: 1px solid #dcdfe6; background: #fff; border-radius: 16px; padding: 4px 14px;
+  font-size: 13px; color: #606266; cursor: pointer; }
+.chip b { margin-left: 6px; color: #909399; }
+.chip.active { border-color: #409eff; color: #409eff; background: #ecf5ff; }
+.chip.active b { color: #409eff; }
+.desktop :deep(.el-table__row) { cursor: pointer; }
+.mobile { display: none; }
+.leave-card { margin-bottom: 10px; cursor: pointer; }
+.card-head { display: flex; align-items: center; justify-content: space-between; }
+.card-line { font-size: 13px; color: #606266; margin-top: 4px; }
+.card-line.muted { color: #909399; font-size: 12px; }
+.card-ops { margin-top: 8px; }
+@media (max-width: 768px) {
+  .desktop { display: none; }
+  .mobile { display: block; }
+}
 </style>

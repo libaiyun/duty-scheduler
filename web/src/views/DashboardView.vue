@@ -4,8 +4,10 @@ import { useRouter } from 'vue-router'
 
 import { api } from '@/api/endpoints'
 import type { DashboardOut } from '@/api/types'
+import { useAuthStore } from '@/stores/auth'
 import { hm } from '@/utils/time'
 
+const auth = useAuthStore()
 const router = useRouter()
 const data = ref<DashboardOut | null>(null)
 const loading = ref(false)
@@ -77,10 +79,10 @@ onMounted(load)
             <span>待我确认（顶班/换班/代班）</span>
             <b>{{ (data?.pending.coverages ?? 0) + (data?.pending.swaps ?? 0) + (data?.pending.substitutes ?? 0) }}</b>
           </div>
-          <div v-if="data?.pending.leaves !== undefined" class="todo" @click="router.push('/approval')">
+          <div v-if="auth.isDirector && data?.pending.leaves !== undefined" class="todo" @click="router.push('/approval')">
             <span>待审批请假</span><b>{{ data.pending.leaves }}</b>
           </div>
-          <div v-if="data?.pending.leave_pending !== undefined" class="todo" @click="router.push('/approval')">
+          <div v-if="auth.isDirector && data?.pending.leave_pending !== undefined" class="todo" @click="router.push('/approval')">
             <span>待顶班班次</span><b>{{ data.pending.leave_pending }}</b>
           </div>
           <div v-if="data?.pending.conflicts !== undefined" class="todo" @click="router.push('/roster')">

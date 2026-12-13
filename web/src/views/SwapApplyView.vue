@@ -58,6 +58,7 @@ let preselectApplied = false
 
 // ============== 班次可用性（与后端 _valid_shift 对齐） ==============
 function isAvailable(item: RosterItem): boolean {
+  if (item.leave_status) return false
   if (item.status !== 'scheduled') return false
   if (item.leave_request_id || item.coverage_id) return false
   if (item.mark !== 'none') return false
@@ -66,6 +67,8 @@ function isAvailable(item: RosterItem): boolean {
   return dayjs().isBefore(end)
 }
 function disableReason(item: RosterItem): string {
+  if (item.leave_status === 'pending') return '该班次有请假待审批'
+  if (item.leave_status) return '该班次已有请假'
   if (item.status === 'leave_pending') return '该班次已有请假'
   if (item.status === 'covered') return '该班次已顶班'
   if (item.status === 'conflict') return '该班次存在冲突'

@@ -52,7 +52,12 @@ const markLabel: Record<string, string> = {
   substitute: '代班中',
 }
 
+/** 该班次存在活动请假（待审批/待顶班/已生效）时锁定变更入口 */
+const leaveBlocked = computed(() => props.items.some((i) => !!i.leave_status))
+
 function actionKind(item: RosterItem): string {
+  if (item.leave_status === 'pending') return '请假待审批'
+  if (item.leave_status) return '请假中'
   if (item.status === 'leave_pending') return '请假中'
   if (item.mark !== 'none') return markLabel[item.mark]
   return ''
@@ -64,7 +69,7 @@ const actions = computed(() => {
     list.push({ kind: 'swap', label: '发起换班', icon: '🔄' })
     list.push({ kind: 'substitute', label: '找人代班', icon: '↗' })
   }
-  if (props.canRequestLeave && hasMyActiveSlot.value) {
+  if (props.canRequestLeave && hasMyActiveSlot.value && !leaveBlocked.value) {
     list.push({ kind: 'leave', label: '请假', icon: '💼' })
   }
   return list
@@ -91,7 +96,8 @@ function onAction(kind: ShiftAction['kind']): void {
         <span class="person-dot">•</span>
         <span class="person-name">{{ p.person_name }}</span>
         <span v-if="p.actual_person_id === myId" class="me-tag">(我)</span>
-        <span v-if="actionKind(p)" class="status-tag" :class="{ leave: p.status === 'leave_pending' }">
+        <span v-if="actionKind(p)" class="status-tag"
+              :class="{ leave: p.status === 'leave_pending' || p.leave_status, pending: p.leave_status === 'pending' }">
           {{ actionKind(p) }}
         </span>
         <span v-if="p.mark === 'substitute' && p.original_person_name" class="sub-info">
@@ -103,7 +109,9 @@ function onAction(kind: ShiftAction['kind']): void {
     <div class="divider" />
 
     <div v-if="actions.length" class="actions">
-      <button v-for="a in actions" :key="a.kind" class="action-btn" @click="onAction(a.kind)">
+      <button v-for="a in actions" :key="a.kind" class="action-btn" :disabled="leaveBlocked"
+              :title="leaveBlocked ? '该班次有请假待审批/处理中，暂不可变更' : ''"
+              @click="onAction(a.kind)">
         <span class="action-icon">{{ a.icon }}</span>
         <span class="action-label">{{ a.label }}</span>
       </button>
@@ -195,6 +203,11 @@ function onAction(kind: ShiftAction['kind']): void {
   color: #f56c6c;
 }
 
+.status-tag.pending {
+  background: #f4f4f5;
+  color: #909399;
+}
+
 .sub-info {
   font-size: 11px;
   color: #909399;
@@ -234,6 +247,12 @@ function onAction(kind: ShiftAction['kind']): void {
 
 .action-btn:active {
   background: #ecf5ff;
+}
+
+.action-btn:disabled {
+  color: #c0c4cc;
+  cursor: not-allowed;
+  background: transparent;
 }
 
 .action-icon {
